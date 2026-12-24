@@ -240,6 +240,7 @@ export class InputManager {
     }
 
     if (e.code === 'Escape' && !e.repeat) {
+      e.preventDefault();
       if (this.onQuickKey) this.onQuickKey('esc');
       return;
     }

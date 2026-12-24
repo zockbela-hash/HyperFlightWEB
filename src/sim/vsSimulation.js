@@ -16,7 +16,7 @@ import {
   vNorm,
   vSub,
 } from '../core/math3d.js';
-import { getSurfaceType, getTileIsland } from '../core/terrain.js';
+import { getIslandGroundHeight, getSurfaceType, getTileIsland } from '../core/terrain.js';
 import {
   createEnemy,
   createEnemySAM,
@@ -781,6 +781,28 @@ export class VSSimulation {
     if (desiredCam[1] < CAMERA.MIN_Y) desiredCam[1] = CAMERA.MIN_Y;
     pState.camPos = desiredCam;
 
+    // Solid island collision (swept check so fast jets cannot tunnel through peaks; sea stays safe!)
+    const prevX = p.pos[0] - p.fwd[0] * p.speed * dt;
+    const prevY = p.pos[1] - p.fwd[1] * p.speed * dt;
+    const prevZ = p.pos[2] - p.fwd[2] * p.speed * dt;
+    let islandHit = false;
+    for (const f of [0.0, 0.5, 1.0]) {
+      const sx = prevX + (p.pos[0] - prevX) * f;
+      const sy = prevY + (p.pos[1] - prevY) * f;
+      const sz = prevZ + (p.pos[2] - prevZ) * f;
+      const gY = getIslandGroundHeight(sx, sz);
+      if (gY !== null && sy <= gY + 1.4) {
+        islandHit = true;
+        break;
+      }
+    }
+    if (islandHit) {
+      p.invuln = 0;
+      p.dodgeInvuln = 0;
+      this.damagePlayer(pState, null, 999, 'INSEL-KOLLISION');
+      return;
+    }
+
     // Soft ocean floor & altitude ceiling
     if (p.pos[1] < PLAYER.MIN_ALT) {
       p.pos[1] = PLAYER.MIN_ALT;
@@ -893,9 +915,10 @@ export class VSSimulation {
         orthonormalize(e);
         e.pos = vAdd(e.pos, vMul(e.fwd, e.speed * dt));
         if (e.pos[1] < 10) e.pos[1] = 10;
-        if (e.shootTimer <= 0 && minDist < 140) {
+        if (e.shootTimer <= 0 && minDist < 140 && vDot(e.fwd, tDir) >= 0.93) {
           e.shootTimer = 2.6 + Math.random() * 1.2;
-          this.projectiles.push(createProjectile('ai', e.pos, vMul(tDir, 76), 2.8));
+          const firePos = vAdd(e.pos, vMul(e.fwd, 2.8));
+          this.projectiles.push(createProjectile('ai', firePos, vMul(tDir, 76), 2.8, 'enemy_plane'));
         }
       } else if (e.kind === 'sam') {
         if (e.shootTimer <= 0 && minDist > ENEMIES.SAM_MIN_RANGE && minDist < ENEMIES.SAM_MAX_RANGE && this.enemySams.length < 4) {

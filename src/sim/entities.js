@@ -111,6 +111,14 @@ export function createEnemy(kind, pos) {
     base.halfLen = ENEMIES.BOAT.halfLen;
     base.halfW = ENEMIES.BOAT.halfW;
     base.height = ENEMIES.BOAT.height;
+    base.turret = {
+      zOff: 6.2,
+      yOff: 3.25,
+      yaw: 0.0,
+      pitch: 0.25,
+      recoil: 0.0,
+      flash: 0.0,
+    };
   } else if (kind === 'sam') {
     base.hp = ENEMIES.SAM.hp;
     base.points = ENEMIES.SAM.points;

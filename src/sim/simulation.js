@@ -16,7 +16,7 @@ import {
   vNorm,
   vSub,
 } from '../core/math3d.js';
-import { getSurfaceType, getTileIsland } from '../core/terrain.js';
+import { getIslandGroundHeight, getSurfaceType, getTileIsland } from '../core/terrain.js';
 import { SimEventBus } from './audioEvents.js';
 import {
   createBattleshipBoss,
@@ -1035,6 +1035,28 @@ export class GameSimulation {
     if (desiredCam[1] < CAMERA.MIN_Y) desiredCam[1] = CAMERA.MIN_Y;
     this.camPos = desiredCam;
 
+    // Solid island collision (swept check so fast jets cannot tunnel through peaks; sea stays safe!)
+    const prevX = p.pos[0] - p.fwd[0] * p.speed * dt;
+    const prevY = p.pos[1] - p.fwd[1] * p.speed * dt;
+    const prevZ = p.pos[2] - p.fwd[2] * p.speed * dt;
+    let islandHit = false;
+    for (const f of [0.0, 0.5, 1.0]) {
+      const sx = prevX + (p.pos[0] - prevX) * f;
+      const sy = prevY + (p.pos[1] - prevY) * f;
+      const sz = prevZ + (p.pos[2] - prevZ) * f;
+      const gY = getIslandGroundHeight(sx, sz);
+      if (gY !== null && sy <= gY + 1.4) {
+        islandHit = true;
+        break;
+      }
+    }
+    if (islandHit) {
+      this.spawnLandImpact(p.pos, true);
+      this.spawnExplosionFx(p.pos, 2.8, 1.05);
+      this.damagePlayer('INSEL-KOLLISION!', true);
+      return;
+    }
+
     // Water contact: NO crash damage, splashes + soft recovery
     if (p.pos[1] < PLAYER.MIN_ALT) {
       const surf = getSurfaceType(p.pos[0], p.pos[2]);
@@ -1356,6 +1378,47 @@ export class GameSimulation {
           e.pos = nxt;
         }
         e.right = vNorm(vCross([0.0, 1.0, 0.0], e.fwd));
+
+        // Update destroyer's articulated forward twin gun turret
+        if (!e.turret) {
+          e.turret = { zOff: 6.2, yOff: 3.25, yaw: 0.0, pitch: 0.25, recoil: 0.0, flash: 0.0 };
+        }
+        const t = e.turret;
+        if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 4.2);
+        if (t.flash > 0) t.flash = Math.max(0, t.flash - dt);
+
+        const basePos = vAdd(e.pos, vAdd(vMul(e.fwd, t.zOff), [0.0, t.yOff, 0.0]));
+        const shotSpd = 70.0;
+        const distT = vLen(vSub(p.pos, basePos));
+        const leadPos = vAdd(p.pos, vMul(p.fwd, p.speed * (distT / shotSpd) * 0.55));
+        const toT = vNorm(vSub(leadPos, basePos));
+
+        const lx = vDot(toT, e.right);
+        const ly = toT[1];
+        const lz = vDot(toT, e.fwd);
+        const desiredYaw = Math.atan2(lx, lz);
+        const desiredPitch = clamp(Math.asin(clamp(ly, -0.95, 0.95)), 0.06, 1.25);
+
+        let dyaw = desiredYaw - t.yaw;
+        while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+        while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+        const dpitch = desiredPitch - t.pitch;
+        t.yaw += clamp(dyaw, -2.8 * dt, 2.8 * dt);
+        t.pitch += clamp(dpitch, -2.2 * dt, 2.2 * dt);
+
+        if (e.shootTimer <= 0 && distT > 18.0 && distT < 155.0 && Math.abs(dyaw) < 0.35 && Math.abs(dpitch) < 0.35) {
+          e.shootTimer = Math.max(1.25, 2.9 - this.wave * 0.1) + randRange(0.0, 0.9);
+          t.recoil = 1.0;
+          t.flash = 0.14;
+          const cp = Math.cos(t.pitch);
+          const tDir = vNorm(vAdd(
+            vAdd(vMul(e.right, Math.sin(t.yaw) * cp), [0.0, Math.sin(t.pitch), 0.0]),
+            vMul(e.fwd, Math.cos(t.yaw) * cp),
+          ));
+          const muzzlePos = vAdd(basePos, vMul(tDir, 3.3));
+          this.projectiles.push(createProjectile('enemy', muzzlePos, vMul(tDir, shotSpd), 3.4, 'enemy_ship'));
+          this.addParticle(muzzlePos, vMul(tDir, 6.0), 'gunsmoke', 0.32);
+        }
       }
 
       if (e.kind === 'sam') {
@@ -1372,15 +1435,23 @@ export class GameSimulation {
           this.addParticle(launchP, [0.0, 4.0, 0.0], 'smoke', 0.9);
           this.events.emit('sam_launch', { pos: launchP });
         }
-      } else if (e.shootTimer <= 0 && dist > 18.0 && dist < 155.0) {
+      } else if (e.kind === 'bunker' && e.shootTimer <= 0 && dist > 18.0 && dist < 155.0) {
         e.shootTimer = Math.max(1.1, 2.8 - this.wave * 0.1) + randRange(0.0, 1.0);
-        const isShipOrGround = e.kind === 'boat' || e.kind === 'bunker';
-        const shotSpd = isShipOrGround ? 70.0 : 80.0;
-        const shotStyle = isShipOrGround ? 'enemy_ship' : 'enemy_plane';
-        const firePos = e.kind === 'boat' ? [e.pos[0], e.pos[1] + 3.2, e.pos[2]] : [...e.pos];
+        const shotSpd = 70.0;
+        const firePos = [e.pos[0], e.pos[1] + 2.2, e.pos[2]];
         const leadPos = vAdd(p.pos, vMul(p.fwd, p.speed * (dist / shotSpd) * 0.6));
         const shotDir = vNorm(vSub(leadPos, firePos));
-        this.projectiles.push(createProjectile('enemy', firePos, vMul(shotDir, shotSpd), 3.4, shotStyle));
+        this.projectiles.push(createProjectile('enemy', firePos, vMul(shotDir, shotSpd), 3.4, 'enemy_ship'));
+      } else if ((e.kind === 'fighter' || e.kind === 'ace') && e.shootTimer <= 0 && e.aiState === 'approach' && dist > 18.0 && dist < 155.0) {
+        const shotSpd = 80.0;
+        const firePos = vAdd(e.pos, vMul(e.fwd, 2.8));
+        const leadPos = vAdd(p.pos, vMul(p.fwd, p.speed * (dist / shotSpd) * 0.55));
+        const aimDir = vNorm(vSub(leadPos, firePos));
+        // Only shoot when the enemy aircraft's nose is genuinely pointed at the player (~21.5° cone)
+        if (vDot(e.fwd, aimDir) >= 0.93) {
+          e.shootTimer = Math.max(1.1, 2.8 - this.wave * 0.1) + randRange(0.0, 1.0);
+          this.projectiles.push(createProjectile('enemy', firePos, vMul(aimDir, shotSpd), 3.4, 'enemy_plane'));
+        }
       }
 
       if (dist < (e.kind === 'boat' ? 6.5 : 4.5)) {
@@ -1694,18 +1765,18 @@ export class GameSimulation {
     this.boss = null;
   }
 
-  damagePlayer(reason = 'TREFFER!') {
+  damagePlayer(reason = 'TREFFER!', fatal = false) {
     const p = this.plane;
-    if (p.invuln > 0 || p.dodgeInvuln > 0) return;
-    p.hp -= 1;
+    if (!fatal && (p.invuln > 0 || p.dodgeInvuln > 0)) return;
+    p.hp = fatal ? 0 : p.hp - 1;
     p.invuln = PLAYER.INVULN_TIME;
     this.combo = 1;
-    this.hitShake = 0.6;
-    this.showMsg(reason, 1.2);
+    this.hitShake = fatal ? 1.0 : 0.6;
+    this.showMsg(reason, fatal ? 2.0 : 1.2);
     this.events.emit('player_damage', { reason, hp: p.hp });
     if (p.hp <= 0) {
       this.gameOver = true;
-      this.events.emit('game_over', { score: this.score, wave: this.wave, kills: this.kills });
+      this.events.emit('game_over', { score: this.score, wave: this.wave, kills: this.kills, reason });
     }
   }
 

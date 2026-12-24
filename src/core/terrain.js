@@ -96,6 +96,23 @@ export function getIslandElevation(wx, wz, isl) {
   return 5.2 + Math.pow(t, 1.15) * peakMax * ridge;
 }
 
+/**
+ * Returns solid island terrain height (meters) at (wx, wz), matching the rendered mesh.
+ * Returns null over open sea, lagoon, or surf so water stays non-lethal.
+ */
+export function getIslandGroundHeight(wx, wz) {
+  const ix = Math.floor(wx / TILE_SIZE);
+  const iz = Math.floor(wz / TILE_SIZE);
+  const isl = getTileIsland(ix, iz);
+  if (!isl) return null;
+
+  const dx = wx - isl.cx;
+  const dz = wz - isl.cz;
+  const effRad = isl.rad + getIslandWobbleSmooth(dx, dz, isl.h);
+  if (dx * dx + dz * dz >= effRad * effRad) return null;
+  return getIslandElevation(wx, wz, isl);
+}
+
 /** Seeded PRNG (mulberry32) for deterministic palm & rock placement per tile. */
 export function createSeededRng(seed) {
   let a = seed >>> 0;

@@ -629,17 +629,35 @@ export function createBoatModel() {
   radarPivot.add(bar);
   g.add(radarPivot);
 
-  // Twin-barrel Forward Gun Turret
-  const tur = new THREE.Mesh(facetize(new THREE.BoxGeometry(2.0, 1.05, 2.2), 0x475569, 0.05, 12), mat);
-  tur.position.set(0, 3.15, -6.2);
-  addSubtleTriEdges(tur, 0.2, 0x0f172a);
-  g.add(tur);
+  // Articulated Twin-Barrel Forward Gun Turret (matches sim turret at zOff=+6.2, yOff=3.25 -> mirrored Z=-6.2)
+  const yawPivot = new THREE.Group();
+  yawPivot.position.set(0, 3.25, -6.2);
+
+  const turBase = new THREE.Mesh(facetize(new THREE.BoxGeometry(2.1, 1.1, 2.3), 0x475569, 0.05, 12), mat);
+  addSubtleTriEdges(turBase, 0.2, 0x0f172a);
+  yawPivot.add(turBase);
+
+  const pitchPivot = new THREE.Group();
+  pitchPivot.position.set(0, 0.35, -0.7);
+  const barrels = [];
   for (const bx of [-0.42, 0.42]) {
-    const barrel = new THREE.Mesh(facetize(new THREE.CylinderGeometry(0.11, 0.14, 2.8, 5), 0xe2e8f0, 0.04, 13), darkMat);
-    barrel.rotation.x = Math.PI * 0.42;
-    barrel.position.set(bx, 3.55, -7.8);
-    g.add(barrel);
+    const barrel = new THREE.Mesh(facetize(new THREE.CylinderGeometry(0.12, 0.16, 2.9, 6), 0xe2e8f0, 0.04, 13), darkMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(bx, 0, -1.35);
+    pitchPivot.add(barrel);
+    barrels.push(barrel);
   }
+  const muzzleFlash = new THREE.Mesh(
+    new THREE.ConeGeometry(0.7, 1.9, 6),
+    new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  muzzleFlash.rotation.x = -Math.PI / 2;
+  muzzleFlash.position.set(0, 0, -3.1);
+  pitchPivot.add(muzzleFlash);
+
+  yawPivot.add(pitchPivot);
+  g.add(yawPivot);
+  const turret = { yawPivot, pitchPivot, barrels, baseBarZ: -1.35, muzzleFlash };
 
   // Foam wake triangle (+Z)
   const wakeGeo = new THREE.ConeGeometry(3.8, 13.0, 3);
@@ -652,7 +670,7 @@ export function createBoatModel() {
   wake.position.set(0, 0.35, 16.5);
   g.add(wake);
 
-  g.userData = { hitMeshes: [hull, bow, brLow, brHigh], radarPivot };
+  g.userData = { hitMeshes: [hull, bow, brLow, brHigh], radarPivot, turret };
   return g;
 }
 

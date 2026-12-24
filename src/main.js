@@ -1,4 +1,4 @@
-// HyperFlightWEB v1.0.3 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
+// HyperFlightWEB v1.0.7 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
 // Procedural Web Audio Engine, Carrier Launch Intro, Real Pause Screen, Fullscreen,
 // Renderer, InputManager, Cockpit HUD, Settings Modal, Gamepad Navigation, and PWA registration.
 
@@ -250,6 +250,20 @@ document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
 });
 document.getElementById('btn-pause-menu')?.addEventListener('click', returnToMenu);
 document.getElementById('btn-skip-intro')?.addEventListener('click', () => carrierIntro.skip());
+document.getElementById('btn-quit')?.addEventListener('click', () => {
+  sound.playUiClick?.();
+  if (window.hyperflightDesktop?.quit) {
+    window.hyperflightDesktop.quit();
+    return;
+  }
+  try { window.close(); } catch {}
+  const fb = document.getElementById('quit-feedback');
+  if (fb) {
+    fb.textContent = 'Im Browser einfach den Tab oder das Fenster schließen, um HyperFlightWEB zu beenden.';
+    fb.classList.remove('hidden');
+    setTimeout(() => fb.classList.add('hidden'), 3500);
+  }
+});
 
 // Auto-open VS join screen if launched from iPad LAN invite link (`?join=HF-...`)
 const params = new URLSearchParams(window.location.search);
@@ -282,7 +296,7 @@ input.onQuickKey = (action) => {
 // Also allow Escape/Enter/Space to pause/resume cleanly even when input.active is false (paused/intro)
 window.addEventListener('keydown', (e) => {
   if (settingsUI.isOpen || settingsUI.editingLayout) return;
-  if (e.code === 'Escape' && !e.repeat) {
+  if (e.code === 'Escape' && !e.repeat && !e.defaultPrevented) {
     if (appState === 'paused') resumeFromPause();
     else if (appState === 'intro') carrierIntro.skip();
   } else if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat && appState === 'intro') {

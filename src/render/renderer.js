@@ -225,6 +225,25 @@ export class GameRenderer {
         if (m.userData.radarPivot) {
           m.userData.radarPivot.rotation.y = sim.timeElapsed * 2.4 + e.id;
         }
+        if (m.userData.turret && e.turret) {
+          const ts = e.turret;
+          const tm = m.userData.turret;
+          tm.yawPivot.rotation.y = -ts.yaw;
+          tm.pitchPivot.rotation.x = ts.pitch;
+          const recShift = (ts.recoil || 0) * 0.65;
+          for (const bar of tm.barrels) {
+            bar.position.z = tm.baseBarZ + recShift;
+          }
+          if (tm.muzzleFlash) {
+            const on = (ts.flash || 0) > 0;
+            tm.muzzleFlash.visible = on;
+            if (on) {
+              const s = 0.8 + Math.random() * 0.55;
+              tm.muzzleFlash.scale.set(s, s, 0.9 + Math.random() * 0.5);
+              tm.muzzleFlash.material.opacity = Math.min(1, ts.flash * 9);
+            }
+          }
+        }
       } else if (e.kind === 'sam' && m.userData.radarPivot) {
         m.userData.radarPivot.rotation.y = sim.timeElapsed * 2.2 + e.id;
       } else if (e.kind === 'bunker' && m.userData.radarPivot) {
