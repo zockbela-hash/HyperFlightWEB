@@ -427,6 +427,9 @@ export class LowPolyFX {
       if (pt.kind === 'smoke') {
         scale = 0.75 + ageFrac * 2.55;
         this._color.copy(this._colSmoke).lerp(this._colSmokeLight, ageFrac * 0.5);
+      } else if (pt.kind === 'gunsmoke') {
+        scale = 0.12 + ageFrac * 0.18;
+        this._color.copy(this._colSmokeLight).multiplyScalar(0.85 + ratio * 0.15);
       } else if (pt.kind === 'fire') {
         scale = 0.72 + (1.0 - Math.abs(ageFrac - 0.25)) * 1.3;
         if (ageFrac < 0.25) this._color.copy(this._colWhite).lerp(this._colYellow, ageFrac / 0.25);

@@ -632,53 +632,57 @@ export class VSSimulation {
         const holding = Boolean(inp.down || inp.cobraHold);
         if (!p.cobraRecovering) {
           if (holding || p.trickTimer < 0.55) {
-            const pitchIn = inp.useDirectAim
-              ? (Math.abs(inp.aimY || 0) > 0.14 ? clamp(inp.aimY, -1, 1) : 0)
-              : ((inp.up ? 1 : 0) - (inp.down ? 0.35 : 0));
-            const targetAng = clamp((1.65 - Math.max(0, (16 - p.speed) / 16) * 0.75) + pitchIn * 0.65, 0.35, 2.35);
-            p.cobraAngle += (targetAng - p.cobraAngle) * Math.min(1, 9 * dt);
-            p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - (!inp.boost ? 16 : 9.5) * dt);
-
-            const steer = inp.useDirectAim
-              ? (Math.abs(inp.aimX || 0) > 0.14 ? clamp(inp.aimX, -1, 1) : 0)
-              : ((inp.right ? 1 : 0) - (inp.left ? 1 : 0));
-            if (steer !== 0) {
-              p.trickBaseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseUp, steer * 1.95 * dt);
-              p.trickBaseRight = rotateAxis(p.trickBaseRight, p.trickBaseUp, steer * 1.95 * dt);
+            if (p.trickTimer < 0.28) {
+              const kickAng = -2.35 * dt;
+              p.fwd = rotateAxis(p.fwd, p.right, kickAng);
+              p.up = rotateAxis(p.up, p.right, kickAng);
             }
-            const rollIn = (inp.rollL ? 1 : 0) - (inp.rollR ? 1 : 0);
-            if (rollIn !== 0) p.cobraRoll = (p.cobraRoll || 0) + rollIn * 3.1 * dt;
-            else p.cobraRoll = (p.cobraRoll || 0) * Math.exp(-3.2 * dt);
+            p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - (!inp.boost ? 15 : 8.5) * dt);
 
-            const baseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
-            const baseUp = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
-            p.fwd = baseFwd;
-            p.up = rotateAxis(baseUp, baseFwd, p.cobraRoll);
-            p.right = rotateAxis(p.trickBaseRight, baseFwd, p.cobraRoll);
-            p.sinkVel = Math.min(26, p.sinkVel + (1 - Math.min(1, p.speed / 28)) * 19 * dt);
+            const pitchIn = inp.useDirectAim
+              ? (Math.abs(inp.aimY || 0) > 0.12 ? clamp(inp.aimY, -1, 1) : 0)
+              : (inp.up ? 1 : 0);
+            if (pitchIn !== 0) {
+              p.fwd = rotateAxis(p.fwd, p.right, -pitchIn * 2.5 * dt);
+              p.up = rotateAxis(p.up, p.right, -pitchIn * 2.5 * dt);
+            }
+
+            const yawIn = inp.useDirectAim
+              ? (Math.abs(inp.aimX || 0) > 0.12 ? clamp(inp.aimX, -1, 1) : 0)
+              : ((inp.right ? 1 : 0) - (inp.left ? 1 : 0));
+            if (yawIn !== 0) {
+              p.fwd = rotateAxis(p.fwd, p.up, yawIn * 2.35 * dt);
+              p.right = rotateAxis(p.right, p.up, yawIn * 2.35 * dt);
+            }
+
+            const rollIn = (inp.rollL ? 1 : 0) - (inp.rollR ? 1 : 0);
+            if (rollIn !== 0) {
+              p.up = rotateAxis(p.up, p.fwd, rollIn * 3.1 * dt);
+              p.right = rotateAxis(p.right, p.fwd, rollIn * 3.1 * dt);
+            }
+            orthonormalize(p);
+
+            p.sinkVel = Math.min(22, p.sinkVel + (1 - Math.min(1, p.speed / 28)) * 16 * dt);
             p.pos = vAdd(p.pos, vMul(vSub(vMul(p.driftVec, p.speed), [0, p.sinkVel, 0]), dt));
-          } else p.cobraRecovering = true;
+          } else {
+            p.cobraRecovering = true;
+            p.trickTimer = 0;
+          }
         } else {
-          p.cobraAngle = Math.max(0, p.cobraAngle - 6.2 * dt);
-          p.cobraRoll = (p.cobraRoll || 0) * Math.exp(-8 * dt);
-          const baseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
-          const baseUp = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
-          p.fwd = baseFwd;
-          p.up = rotateAxis(baseUp, baseFwd, p.cobraRoll);
-          p.right = rotateAxis(p.trickBaseRight, baseFwd, p.cobraRoll);
-          p.sinkVel *= Math.exp(-6 * dt);
+          const blend = 1 - Math.exp(-6.5 * dt);
+          p.driftVec = vNorm(vLerp(p.driftVec, p.fwd, blend));
+          p.sinkVel *= Math.exp(-7 * dt);
+          p.speed = Math.min(PLAYER.SPEED_CRUISE, p.speed + 38 * dt);
           p.pos = vAdd(p.pos, vMul(vSub(vMul(p.driftVec, p.speed), [0, p.sinkVel, 0]), dt));
-          if (p.cobraAngle <= 0.02) {
-            p.fwd = [...p.trickBaseFwd];
-            p.up = [...p.trickBaseUp];
-            p.right = [...p.trickBaseRight];
+          if (vDot(p.driftVec, p.fwd) > 0.96 || p.trickTimer > 0.55) {
             p.cobraRoll = 0;
+            p.cobraAngle = 0;
             p.sinkVel = 0;
             p.trick = null;
           }
         }
-        pState.camFwd = vNorm(vLerp(pState.camFwd, vNorm(vLerp(p.driftVec, p.fwd, 0.25)), 1 - Math.exp(-7 * dt)));
-        pState.camUp = vNorm(vLerp(pState.camUp, p.trickBaseUp, 1 - Math.exp(-7 * dt)));
+        pState.camFwd = vNorm(vLerp(pState.camFwd, vNorm(vLerp(p.driftVec, p.fwd, 0.45)), 1 - Math.exp(-7.5 * dt)));
+        pState.camUp = vNorm(vLerp(pState.camUp, p.trickBaseUp, 1 - Math.exp(-7.5 * dt)));
       } else if (p.trick === 'turn180') {
         const u = Math.min(1, p.trickTimer / p.trickDuration);
         if (u < 0.65) {
@@ -703,8 +707,8 @@ export class VSSimulation {
       const localX = vDot(aimDir, p.right);
       const localY = vDot(aimDir, p.up);
       if (p.controlStyle === 'chase') {
-        const pr = clamp(localY * 5.2, -3.2, 3.2);
-        const yr = clamp(localX * 4.4, -2.8, 2.8);
+        const pr = clamp(localY * 5.6, -3.4, 3.4);
+        const yr = clamp(localX * 4.2, -2.6, 2.6);
         p.fwd = rotateAxis(p.fwd, p.right, -pr * dt);
         p.up = rotateAxis(p.up, p.right, -pr * dt);
         p.fwd = rotateAxis(p.fwd, p.up, yr * dt);
@@ -712,8 +716,9 @@ export class VSSimulation {
         if (!inp.rollL && !inp.rollR && Math.abs(p.fwd[1]) < 0.88) {
           const horizR = vNorm(vCross([0, 1, 0], p.fwd));
           const horizU = vCross(p.fwd, horizR);
-          const bank = clamp((p.chaseX || 0) * 1.15, -1.05, 1.05);
-          p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-5.5 * dt)));
+          const turnErrX = vDot(aimDir, horizR);
+          const bank = clamp(turnErrX * 2.1, -1.15, 1.15);
+          p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-5.8 * dt)));
         }
       } else {
         p.fwd = rotateAxis(p.fwd, p.right, -localY * 4.8 * dt);

@@ -502,22 +502,33 @@ export class GameHUD {
       this.elFlashMsg.classList.add('hidden');
     }
 
-    // War Thunder Arcade Chase Target Circle + Virtual Crosshair Reticle
+    // War Thunder Arcade Chase Target Circle + REAL Aircraft Nose Crosshair
     if (p.trick === null) {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
+      const isChase = (p.controlStyle || this.input.settings.flightControlStyle) === 'chase';
       this.elReticle.classList.remove('hidden');
-      const sx = vw * 0.5 + p.retX * (vw * PLAYER.RETICLE_SPAN_X);
-      const sy = vh * 0.5 - p.retY * (vh * PLAYER.RETICLE_SPAN_Y);
-      this.elReticle.style.left = `${sx}px`;
-      this.elReticle.style.top = `${sy}px`;
+
+      if (isChase) {
+        // Real green aircraft nose indicator projected from 3D world forward vector!
+        const nosePt = [p.pos[0] + p.fwd[0] * 120, p.pos[1] + p.fwd[1] * 120, p.pos[2] + p.fwd[2] * 120];
+        const projNose = renderer.projectSimPoint(nosePt);
+        const sx = projNose ? projNose.x : vw * 0.5;
+        const sy = projNose ? projNose.y : vh * 0.5;
+        this.elReticle.style.left = `${sx}px`;
+        this.elReticle.style.top = `${sy}px`;
+      } else {
+        const sx = vw * 0.5 + p.retX * (vw * PLAYER.RETICLE_SPAN_X);
+        const sy = vh * 0.5 - p.retY * (vh * PLAYER.RETICLE_SPAN_Y);
+        this.elReticle.style.left = `${sx}px`;
+        this.elReticle.style.top = `${sy}px`;
+      }
       this.elReticle.classList.toggle('lock-on', p.lockEnabled && !p.lockedTargetId);
       this.elReticle.classList.toggle('locked', Boolean(p.lockEnabled && p.lockedTargetId));
 
       if (this.elChaseCursor) {
-        const showChase = (p.controlStyle || this.input.settings.flightControlStyle) === 'chase';
-        this.elChaseCursor.classList.toggle('hidden', !showChase);
-        if (showChase) {
+        this.elChaseCursor.classList.toggle('hidden', !isChase);
+        if (isChase) {
           const cx = vw * 0.5 + (p.chaseX ?? p.retX) * (vw * PLAYER.RETICLE_SPAN_X);
           const cy = vh * 0.5 - (p.chaseY ?? p.retY) * (vh * PLAYER.RETICLE_SPAN_Y);
           this.elChaseCursor.style.left = `${cx}px`;

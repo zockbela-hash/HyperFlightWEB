@@ -524,23 +524,23 @@ export class GameSimulation {
 
     if (p.trick === null) {
       if (p.controlStyle === 'chase') {
-        // War Thunder Arcade "Verfolgend": player moves target circle on screen; jet chases it!
+        // War Thunder Arcade "Verfolgend": player moves white target circle directly;
+        // the aircraft's green nose crosshair is computed from real 3D p.fwd in hud.js!
         if (inp.useDirectAim) {
-          const aimBlend = 1.0 - Math.exp(-18.0 * dt);
+          const aimBlend = 1.0 - Math.exp(-22.0 * dt);
           p.chaseX += (clamp(inp.aimX, -0.95, 0.95) - p.chaseX) * aimBlend;
           p.chaseY += (clamp(inp.aimY, -0.88, 0.88) - p.chaseY) * aimBlend;
         } else {
-          // Pure keyboard: integrate target circle position and hold it there (no snap-back)
+          // Pure keyboard: integrate white circle position and hold it where aimed
           const inX = (inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0);
           const rawY = (inp.up ? 1.0 : 0.0) - (inp.down ? 1.0 : 0.0);
           const inY = inp.kbInvertY ? -rawY : rawY;
-          const retSpd = PLAYER.RETICLE_SPEED * (inp.reticleSpeedScale || 1.0) * 0.9;
+          const retSpd = PLAYER.RETICLE_SPEED * (inp.reticleSpeedScale || 1.0) * 0.95;
           p.chaseX = clamp(p.chaseX + inX * retSpd * dt, -0.95, 0.95);
           p.chaseY = clamp(p.chaseY + inY * retSpd * dt, -0.88, 0.88);
         }
-        // Smoothly pull nose crosshair toward target circle
-        p.retX = p.chaseX * 0.45;
-        p.retY = p.chaseY * 0.45;
+        p.retX = p.chaseX;
+        p.retY = p.chaseY;
       } else if (inp.useDirectAim) {
         // Classic Mouse / Touch / Gamepad: direct reticle target with gentle smoothing
         const aimBlend = 1.0 - Math.exp(-16.0 * dt);
@@ -610,23 +610,25 @@ export class GameSimulation {
     this.fovX = this.baseFovX * (1.0 - (p.speed - 48.0) * 0.0022);
     this.fovY = this.fovX * 0.48;
 
-    // Twin Autocannon Bullets with Muzzle Flash & subtle ballistic spread
+    // Twin Autocannon Bullets with Muzzle Flash & subtle sparse gunsmoke wisps
     if (inp.shoot && p.shootCd <= 0.0) {
-      const aimDir = p.trick !== null ? p.fwd : this.getAimDir();
-      const aimTarget = vAdd(p.pos, vMul(aimDir, 90.0));
+      // In 'chase' mode, fire straight from the aircraft's nose (real green crosshair!)
+      const aimDir = (p.trick !== null || p.controlStyle === 'chase') ? p.fwd : this.getAimDir();
+      const aimTarget = vAdd(p.pos, vMul(aimDir, 95.0));
       const bulletSpeed = p.speed + 205.0;
 
       for (const side of [-1.45, 1.45]) {
         const muzzle = vAdd(vAdd(p.pos, vMul(p.right, side)), vMul(p.fwd, 1.85));
         const rawDir = vNorm(vSub(aimTarget, muzzle));
-        // Subtle authentic autocannon dispersion
         const spread = vAdd(
           rawDir,
           vAdd(vMul(p.right, randRange(-0.011, 0.011)), vMul(p.up, randRange(-0.011, 0.011))),
         );
         const vel = vMul(vNorm(spread), bulletSpeed);
         this.projectiles.push(createProjectile('player', muzzle, vel, 2.1, 'player_bullet'));
-        this.addParticle(muzzle, vMul(p.fwd, p.speed * 0.35 + 6.0), 'smoke', 0.18);
+        if (Math.random() < 0.42) {
+          this.addParticle(muzzle, vAdd(vMul(p.fwd, p.speed * 0.55 + 4.0), [randRange(-1, 1), randRange(-0.5, 0.8), randRange(-1, 1)]), 'gunsmoke', 0.14);
+        }
       }
       p.muzzleFlashTimer = 0.075;
       p.muzzleSide = p.muzzleSide ? 0 : 1;
@@ -778,82 +780,86 @@ export class GameSimulation {
         this.camUp = vNorm(vLerp(this.camUp, p.trickBaseUp, camLerp));
         if (u >= 1.0) p.trick = null;
       } else if (p.trick === 'cobra') {
-        const holdingS = Boolean(inp.down || inp.cobraHold);
+        const holdingDrift = Boolean(inp.down || inp.cobraHold);
         if (!p.cobraRecovering) {
-          if (holdingS || p.trickTimer < 0.55) {
-            const stallDroop = Math.max(0.0, (16.0 - p.speed) / 16.0) * 0.75;
-            const pitchIn = inp.useDirectAim
-              ? (Math.abs(inp.aimY) > 0.14 ? clamp(inp.aimY, -1.0, 1.0) : 0.0)
-              : ((inp.up ? 1.0 : 0.0) - (inp.down ? 0.35 : 0.0));
-            const targetAng = clamp((1.65 - stallDroop) + pitchIn * 0.65, 0.35, 2.35) + Math.sin(this.timeElapsed * 14.0) * 0.03;
-            p.cobraAngle += (targetAng - p.cobraAngle) * Math.min(1.0, 9.0 * dt);
+          if (holdingDrift || p.trickTimer < 0.55) {
+            // Brief initial Cobra nose-up kick (~38 deg) so tapping Cobra feels dramatic without vertical gimbal lock
+            if (p.trickTimer < 0.28) {
+              const kickAng = -2.35 * dt;
+              p.fwd = rotateAxis(p.fwd, p.right, kickAng);
+              p.up = rotateAxis(p.up, p.right, kickAng);
+            }
 
-            const bleedRate = !inp.boost ? 16.0 : 9.5;
+            const bleedRate = !inp.boost ? 15.0 : 8.5;
             p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - bleedRate * dt);
 
-            const steer = inp.useDirectAim
-              ? (Math.abs(inp.aimX) > 0.14 ? clamp(inp.aimX, -1.0, 1.0) : 0.0)
-              : ((inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0));
-            if (steer !== 0.0) {
-              const yawD = steer * 1.95 * dt;
-              p.trickBaseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseUp, yawD);
-              p.trickBaseRight = rotateAxis(p.trickBaseRight, p.trickBaseUp, yawD);
+            // TRUE INDEPENDENT LOCAL 3-AXIS CONTROL (Pitch around p.right, Yaw around p.up, Roll around p.fwd):
+            // 1) PITCH (Up/Down or Stick Y) — note: on pure keyboard, holding S keeps drift active without diving
+            const pitchIn = inp.useDirectAim
+              ? (Math.abs(inp.aimY) > 0.12 ? clamp(inp.aimY, -1.0, 1.0) : 0.0)
+              : (inp.up ? 1.0 : 0.0);
+            if (pitchIn !== 0.0) {
+              const pitchAng = -pitchIn * 2.5 * dt;
+              p.fwd = rotateAxis(p.fwd, p.right, pitchAng);
+              p.up = rotateAxis(p.up, p.right, pitchAng);
             }
 
-            // Active Roll during Cobra drift (Q/E, R-Stick, or L3/R3)
+            // 2) YAW (Left/Right or Stick X) — ALWAYS swings nose left/right across the wings (local p.up!)
+            const yawIn = inp.useDirectAim
+              ? (Math.abs(inp.aimX) > 0.12 ? clamp(inp.aimX, -1.0, 1.0) : 0.0)
+              : ((inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0));
+            if (yawIn !== 0.0) {
+              const yawAng = yawIn * 2.35 * dt;
+              p.fwd = rotateAxis(p.fwd, p.up, yawAng);
+              p.right = rotateAxis(p.right, p.up, yawAng);
+            }
+
+            // 3) ROLL (Q/E or R-Stick / L3/R3) — ALWAYS banks wings around fuselage (local p.fwd!)
             const rollIn = (inp.rollL ? 1.0 : 0.0) - (inp.rollR ? 1.0 : 0.0);
             if (rollIn !== 0.0) {
-              p.cobraRoll += rollIn * 3.1 * dt;
-            } else {
-              p.cobraRoll *= Math.exp(-3.2 * dt);
+              const rollAng = rollIn * 3.1 * dt;
+              p.up = rotateAxis(p.up, p.fwd, rollAng);
+              p.right = rotateAxis(p.right, p.fwd, rollAng);
             }
 
-            const baseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
-            const baseUp = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
-            p.fwd = baseFwd;
-            p.up = rotateAxis(baseUp, baseFwd, p.cobraRoll);
-            p.right = rotateAxis(p.trickBaseRight, baseFwd, p.cobraRoll);
+            orthonormalize(p);
 
             const liftRatio = Math.min(1.0, p.speed / 28.0);
-            const gravityPull = (1.0 - liftRatio) * 19.0;
-            p.sinkVel = Math.min(26.0, p.sinkVel + gravityPull * dt);
+            const gravityPull = (1.0 - liftRatio) * 16.0;
+            p.sinkVel = Math.min(22.0, p.sinkVel + gravityPull * dt);
             if (liftRatio >= 0.99) p.sinkVel *= Math.exp(-4.0 * dt);
 
             const driftMove = vSub(vMul(p.driftVec, p.speed), [0.0, p.sinkVel, 0.0]);
             p.pos = vAdd(p.pos, vMul(driftMove, dt));
 
-            if (Math.random() < 0.85) {
+            if (Math.random() < 0.7) {
               for (const side of [-1.7, 1.7]) {
                 const wp = vAdd(p.pos, vMul(p.right, side));
-                this.addParticle(wp, [randRange(-1, 1), randRange(0, 2), randRange(-1, 1)], 'contrail', 0.75);
+                this.addParticle(wp, [randRange(-1, 1), randRange(0, 2), randRange(-1, 1)], 'contrail', 0.65);
               }
             }
           } else {
             p.cobraRecovering = true;
+            p.trickTimer = 0.0;
           }
         } else {
-          p.cobraAngle = Math.max(0.0, p.cobraAngle - 6.2 * dt);
-          p.cobraRoll *= Math.exp(-8.0 * dt);
-          const baseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
-          const baseUp = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
-          p.fwd = baseFwd;
-          p.up = rotateAxis(baseUp, baseFwd, p.cobraRoll);
-          p.right = rotateAxis(p.trickBaseRight, baseFwd, p.cobraRoll);
-          p.sinkVel *= Math.exp(-6.0 * dt);
+          // Smoothly blend momentum vector into wherever the pilot aimed the nose during the drift!
+          const blend = 1.0 - Math.exp(-6.5 * dt);
+          p.driftVec = vNorm(vLerp(p.driftVec, p.fwd, blend));
+          p.sinkVel *= Math.exp(-7.0 * dt);
+          p.speed = Math.min(PLAYER.SPEED_CRUISE, p.speed + 38.0 * dt);
           const driftMove = vSub(vMul(p.driftVec, p.speed), [0.0, p.sinkVel, 0.0]);
           p.pos = vAdd(p.pos, vMul(driftMove, dt));
-          if (p.cobraAngle <= 0.02) {
-            p.fwd = [...p.trickBaseFwd];
-            p.up = [...p.trickBaseUp];
-            p.right = [...p.trickBaseRight];
-            p.cobraRoll = 0.0;
+          if (vDot(p.driftVec, p.fwd) > 0.96 || p.trickTimer > 0.55) {
             p.sinkVel = 0.0;
+            p.cobraRoll = 0.0;
+            p.cobraAngle = 0.0;
             p.trick = null;
           }
         }
 
-        const camTargetFwd = vNorm(vLerp(p.driftVec, p.fwd, 0.25));
-        const camLerp = 1.0 - Math.exp(-7.0 * dt);
+        const camTargetFwd = vNorm(vLerp(p.driftVec, p.fwd, 0.45));
+        const camLerp = 1.0 - Math.exp(-7.5 * dt);
         this.camFwd = vNorm(vLerp(this.camFwd, camTargetFwd, camLerp));
         this.camUp = vNorm(vLerp(this.camUp, p.trickBaseUp, camLerp));
       } else if (p.trick === 'turn180') {
@@ -883,14 +889,26 @@ export class GameSimulation {
       orthonormalize(p);
     } else {
       if (p.controlStyle === 'chase') {
-        const tx = p.chaseX * Math.tan(this.fovX * 0.5) * PLAYER.RETICLE_SPAN_X * 2.0;
-        const ty = p.chaseY * Math.tan(this.fovY * 0.5) * PLAYER.RETICLE_SPAN_Y * 2.0;
-        const desiredDir = vNorm(vAdd(vAdd(this.camFwd, vMul(this.camRight, tx)), vMul(this.camUp, ty)));
+        // War Thunder Arcade "Verfolgend" (TRUE Instructor Physics — NO Math.tan(fovX) bug!):
+        // Convert white screen circle (chaseX, chaseY) directly to world unit direction using exact sim projection!
+        const dxScr = p.chaseX * (this.refW * PLAYER.RETICLE_SPAN_X);
+        const dyScr = p.chaseY * (this.refW * 0.48 * PLAYER.RETICLE_SPAN_Y);
+        const desiredDir = vNorm(
+          vAdd(
+            this.camFwd,
+            vAdd(
+              vMul(this.camRight, dxScr / this.fovX),
+              vMul(this.camUp, dyScr / this.fovY),
+            ),
+          ),
+        );
+
         const localX = vDot(desiredDir, p.right);
         const localY = vDot(desiredDir, p.up);
 
-        const pitchRate = clamp(localY * 5.2, -3.2, 3.2);
-        const yawRate = clamp(localX * 4.4, -2.8, 2.8);
+        // Smooth agile nose tracking (pitch & yaw right toward the white circle!)
+        const pitchRate = clamp(localY * 5.6, -3.4, 3.4);
+        const yawRate = clamp(localX * 4.2, -2.6, 2.6);
 
         if (Math.abs(pitchRate) > 1e-4) {
           const ang = -pitchRate * dt;
@@ -903,20 +921,19 @@ export class GameSimulation {
           p.right = rotateAxis(p.right, p.up, ang);
         }
 
+        // Authentic War Thunder instructor auto-bank: roll wings into the turn, level out when aligned
         if (!inp.rollL && !inp.rollR && Math.abs(p.fwd[1]) < 0.88) {
           const horizRight = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
           const horizUp = vCross(p.fwd, horizRight);
-          const bankAngle = clamp(p.chaseX * 1.15, -1.05, 1.05);
+          const turnErrX = vDot(desiredDir, horizRight);
+          const bankAngle = clamp(turnErrX * 2.1, -1.15, 1.15);
           const desiredUp = vAdd(
             vMul(horizUp, Math.cos(bankAngle)),
             vMul(horizRight, Math.sin(bankAngle)),
           );
-          const rollBlend = 1.0 - Math.exp(-5.5 * dt);
+          const rollBlend = 1.0 - Math.exp(-5.8 * dt);
           p.up = vNorm(vLerp(p.up, desiredUp, rollBlend));
         }
-
-        p.retX = clamp(p.chaseX * 0.52, -0.9, 0.9);
-        p.retY = clamp(p.chaseY * 0.52, -0.82, 0.82);
       } else {
         const aimDir = this.getAimDir();
         const localX = vDot(aimDir, p.right);
