@@ -8,6 +8,7 @@ import { VSClient } from './net/vsClient.js';
 import { GameRenderer } from './render/renderer.js';
 import { GameSimulation } from './sim/simulation.js';
 import { GameHUD } from './ui/hud.js';
+import { GamepadMenuNavigator } from './ui/gamepadNav.js';
 import { ControlSettingsUI } from './ui/settingsUI.js';
 import { VSUI } from './ui/vsUI.js';
 
@@ -97,6 +98,15 @@ const vsUI = new VSUI(vsClient, {
   onLeaveVS: returnToMenu,
 });
 
+const gamepadNav = new GamepadMenuNavigator(input, {
+  onBack: (containerId) => {
+    if (containerId === 'settings-modal') settingsUI.close();
+    else if (containerId === 'layout-edit-bar') settingsUI.exitLayoutEdit();
+    else if (containerId === 'vs-modal') vsUI.closeModal();
+    else if (containerId === 'vs-end-screen' || containerId === 'game-over-screen') returnToMenu();
+  },
+});
+
 const openSettingsForCurrentMode = () => {
   const tab = input.mode === 'gamepad' ? 'gp' : input.mode === 'touch' ? 'touch' : 'kb';
   settingsUI.open(tab);
@@ -179,6 +189,7 @@ function loop(now) {
   lastTime = now;
 
   settingsUI.tick();
+  gamepadNav.tick(dt);
 
   if (appState === 'start') {
     stepMenuFlyover(dt, now * 0.001);

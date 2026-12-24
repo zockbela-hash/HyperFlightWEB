@@ -1841,3 +1841,45 @@ html, body {
 @media (max-width: 720px) {
   .vs-split { grid-template-columns: 1fr; }
 }
+
+/* =====================================================================
+   Gamepad / Steam Deck Menu Navigation Focus Ring & Hint Strip
+   ===================================================================== */
+.gp-focus {
+  outline: 3px solid #ffae19 !important;
+  outline-offset: 2px !important;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.85),
+    0 0 18px rgba(255, 174, 25, 0.85),
+    inset 0 0 10px rgba(255, 224, 128, 0.35) !important;
+  z-index: 6 !important;
+  position: relative;
+}
+
+input[type="range"].gp-focus {
+  outline-offset: 4px !important;
+  accent-color: #ffae19;
+}
+
+input[type="checkbox"].gp-focus {
+  outline-offset: 3px !important;
+}
+
+.gp-nav-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  margin-top: 8px;
+  background: rgba(2, 10, 18, 0.72);
+  border: 1px solid rgba(255, 174, 25, 0.45);
+  border-left: 3px solid #ffae19;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #fde68a;
+  text-transform: uppercase;
+}
+.gp-nav-hint b {
+  color: #fff;
+}

@@ -232,6 +232,14 @@ export class GameSimulation {
       const kind = r < 0.45 ? 'fire' : r < 0.78 ? 'smoke' : 'debris';
       this.addParticle(pos, [vx, vy, vz], kind, randRange(0.55, 1.45));
     }
+    if (scale >= 1.2 && this.plane?.pos) {
+      const dx = pos[0] - this.plane.pos[0];
+      const dy = pos[1] - this.plane.pos[1];
+      const dz = pos[2] - this.plane.pos[2];
+      const dist = Math.hypot(dx, dy, dz);
+      const shake = Math.max(0, Math.min(0.85, (1 - dist / 145) * scale * 0.28));
+      if (shake > 0.04) this.hitShake = Math.max(this.hitShake, shake);
+    }
     this.events.emit('explosion', { pos, scale });
   }
 
