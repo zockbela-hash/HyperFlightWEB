@@ -483,23 +483,43 @@ export class VSSimulation {
       }
     }
 
+    const prevStyle = p.controlStyle;
     p.controlStyle = inp.flightControlStyle === 'chase' ? 'chase' : 'classic';
+    if (p.controlStyle === 'chase' && prevStyle !== 'chase') {
+      p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
+      p.chasePitch = Math.asin(clamp(p.fwd[1], -0.92, 0.92));
+      const cp = Math.cos(p.chasePitch);
+      p.chaseDir = [Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp];
+    }
     if (p.trick === null) {
       if (p.controlStyle === 'chase') {
-        if (inp.useDirectAim) {
-          const b = 1.0 - Math.exp(-18.0 * dt);
+        const mode = inp.inputMode || (inp.useDirectAim ? 'mouse' : 'keyboard');
+        if (mode === 'mouse') {
+          const b = 1.0 - Math.exp(-22.0 * dt);
           p.chaseX = (p.chaseX || 0) + (clamp(inp.aimX || 0, -0.95, 0.95) - (p.chaseX || 0)) * b;
           p.chaseY = (p.chaseY || 0) + (clamp(inp.aimY || 0, -0.88, 0.88) - (p.chaseY || 0)) * b;
+          const fovX = 0.56 * 120.0;
+          const fovY = fovX * 0.48;
+          const dxScr = p.chaseX * (120.0 * PLAYER.RETICLE_SPAN_X);
+          const dyScr = p.chaseY * (120.0 * 0.48 * PLAYER.RETICLE_SPAN_Y);
+          p.chaseDir = vNorm(vAdd(pState.camFwd, vAdd(vMul(pState.camRight, dxScr / fovX), vMul(pState.camUp, dyScr / fovY))));
+          p.chaseYaw = Math.atan2(p.chaseDir[0], p.chaseDir[2]);
+          p.chasePitch = Math.asin(clamp(p.chaseDir[1], -0.92, 0.92));
         } else {
-          const inX = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
-          const rawY = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
-          const inY = inp.kbInvertY ? -rawY : rawY;
-          const spd = PLAYER.RETICLE_SPEED * (inp.reticleSpeedScale || 1.0) * 0.9;
-          p.chaseX = clamp((p.chaseX || 0) + inX * spd * dt, -0.95, 0.95);
-          p.chaseY = clamp((p.chaseY || 0) + inY * spd * dt, -0.88, 0.88);
+          const inX = inp.useDirectAim
+            ? (Math.abs(inp.aimX || 0) > 0.04 ? clamp(inp.aimX, -1, 1) : 0)
+            : ((inp.right ? 1 : 0) - (inp.left ? 1 : 0));
+          const rawY = inp.useDirectAim
+            ? (Math.abs(inp.aimY || 0) > 0.04 ? clamp(inp.aimY, -1, 1) : 0)
+            : ((inp.up ? 1 : 0) - (inp.down ? 1 : 0));
+          const inY = (!inp.useDirectAim && inp.kbInvertY) ? -rawY : rawY;
+          p.chaseYaw = (p.chaseYaw || 0) + inX * 2.05 * (inp.reticleSpeedScale || 1.0) * dt;
+          p.chasePitch = clamp((p.chasePitch || 0) + inY * 1.65 * (inp.reticleSpeedScale || 1.0) * dt, -1.18, 1.18);
+          const cp = Math.cos(p.chasePitch);
+          p.chaseDir = vNorm([Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp]);
         }
-        p.retX = clamp(p.chaseX * 0.52, -0.9, 0.9);
-        p.retY = clamp(p.chaseY * 0.52, -0.82, 0.82);
+        p.retX = p.chaseX || 0;
+        p.retY = p.chaseY || 0;
       } else if (inp.useDirectAim) {
         const b = 1.0 - Math.exp(-16.0 * dt);
         p.retX += (clamp(inp.aimX || 0, -1, 1) - p.retX) * b;
@@ -534,6 +554,9 @@ export class VSSimulation {
         p.retY = 0;
         p.chaseX = 0;
         p.chaseY = 0;
+        p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
+        p.chasePitch = 0;
+        p.chaseDir = [...p.fwd];
       }
     }
 
@@ -703,12 +726,12 @@ export class VSSimulation {
       }
       orthonormalize(p);
     } else {
-      const aimDir = this.getAimDir(pState);
-      const localX = vDot(aimDir, p.right);
-      const localY = vDot(aimDir, p.up);
       if (p.controlStyle === 'chase') {
-        const pr = clamp(localY * 5.6, -3.4, 3.4);
-        const yr = clamp(localX * 4.2, -2.6, 2.6);
+        const desiredDir = p.chaseDir ? vNorm(p.chaseDir) : [...p.fwd];
+        const localX = vDot(desiredDir, p.right);
+        const localY = vDot(desiredDir, p.up);
+        const pr = clamp(localY * 5.8, -3.5, 3.5);
+        const yr = clamp(localX * 4.4, -2.7, 2.7);
         p.fwd = rotateAxis(p.fwd, p.right, -pr * dt);
         p.up = rotateAxis(p.up, p.right, -pr * dt);
         p.fwd = rotateAxis(p.fwd, p.up, yr * dt);
@@ -716,11 +739,14 @@ export class VSSimulation {
         if (!inp.rollL && !inp.rollR && Math.abs(p.fwd[1]) < 0.88) {
           const horizR = vNorm(vCross([0, 1, 0], p.fwd));
           const horizU = vCross(p.fwd, horizR);
-          const turnErrX = vDot(aimDir, horizR);
-          const bank = clamp(turnErrX * 2.1, -1.15, 1.15);
-          p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-5.8 * dt)));
+          const turnErrX = vDot(desiredDir, horizR);
+          const bank = clamp(turnErrX * 2.2, -1.15, 1.15);
+          p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-6.0 * dt)));
         }
       } else {
+        const aimDir = this.getAimDir(pState);
+        const localX = vDot(aimDir, p.right);
+        const localY = vDot(aimDir, p.up);
         p.fwd = rotateAxis(p.fwd, p.right, -localY * 4.8 * dt);
         p.up = rotateAxis(p.up, p.right, -localY * 4.8 * dt);
         p.fwd = rotateAxis(p.fwd, p.up, localX * 3.8 * dt);
@@ -738,8 +764,14 @@ export class VSSimulation {
         p.sinkVel = Math.min(10, p.sinkVel + (PLAYER.SPEED_SINK_THRESH - p.speed) * 0.6 * dt);
       } else p.sinkVel *= Math.exp(-6 * dt);
       p.pos = vAdd(p.pos, vSub(vMul(p.fwd, p.speed * dt), [0, p.sinkVel * dt, 0]));
-      pState.camFwd = vNorm(vLerp(pState.camFwd, p.fwd, 1 - Math.exp(-9 * dt)));
-      pState.camUp = vNorm(vLerp(pState.camUp, p.up, 1 - Math.exp(-9 * dt)));
+      if (p.controlStyle === 'chase') {
+        const camGoal = p.chaseDir ? vNorm(vLerp(p.fwd, p.chaseDir, 0.72)) : p.fwd;
+        pState.camFwd = vNorm(vLerp(pState.camFwd, camGoal, 1 - Math.exp(-10 * dt)));
+        pState.camUp = vNorm(vLerp(pState.camUp, [0, 1, 0], 1 - Math.exp(-8 * dt)));
+      } else {
+        pState.camFwd = vNorm(vLerp(pState.camFwd, p.fwd, 1 - Math.exp(-9 * dt)));
+        pState.camUp = vNorm(vLerp(pState.camUp, p.up, 1 - Math.exp(-9 * dt)));
+      }
     }
 
     pState.camRight = vNorm(vCross(pState.camUp, pState.camFwd));
@@ -1071,6 +1103,7 @@ export class VSSimulation {
         retY: r2(ps.plane.retY),
         chaseX: r2(ps.plane.chaseX || ps.plane.retX),
         chaseY: r2(ps.plane.chaseY || ps.plane.retY),
+        chaseDir: rv(ps.plane.chaseDir || ps.plane.fwd),
         controlStyle: ps.plane.controlStyle || 'classic',
         trick: ps.plane.trick,
         camPos: rv(ps.camPos),

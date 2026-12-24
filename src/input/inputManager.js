@@ -504,6 +504,7 @@ export class InputManager {
       triggerTrick: trick,
       taps,
       useDirectAim,
+      inputMode: this.mode,
       flightControlStyle: this.settings.flightControlStyle || 'classic',
       aimX,
       aimY,

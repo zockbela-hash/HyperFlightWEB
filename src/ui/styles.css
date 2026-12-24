@@ -1962,35 +1962,39 @@ input[type="checkbox"].gp-focus {
   box-shadow: 0 0 12px rgba(14, 165, 233, 0.45);
 }
 
-/* War Thunder Arcade Chase Target Circle */
+/* War Thunder Arcade / Turret-Aim Persistent Red Target Circle */
 #chase-cursor {
   position: fixed;
-  width: 44px;
-  height: 44px;
-  margin-left: -22px;
-  margin-top: -22px;
+  width: 46px;
+  height: 46px;
+  margin-left: -23px;
+  margin-top: -23px;
   pointer-events: none;
   z-index: 14;
-  border: 2px solid rgba(255, 255, 255, 0.92);
+  border: 2.5px solid #ff3b3b;
   border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 12px rgba(56, 189, 248, 0.65);
-  transition: border-color 0.12s;
+  box-shadow:
+    0 0 0 1.5px rgba(0, 0, 0, 0.72),
+    0 0 14px rgba(255, 59, 59, 0.72),
+    inset 0 0 6px rgba(255, 59, 59, 0.25);
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 #chase-cursor::after {
   content: '';
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
-  margin-top: -2px;
-  background: #ffffff;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  margin-top: -2.5px;
+  background: #ff5c5c;
+  border: 1px solid rgba(0, 0, 0, 0.7);
   border-radius: 50%;
 }
 #chase-cursor.locked {
-  border-color: #ef4444;
-  box-shadow: 0 0 14px rgba(239, 68, 68, 0.8);
+  border-color: #ffe066;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.8), 0 0 16px rgba(255, 224, 102, 0.85);
 }
 
 /* Carrier Intro Overlay */

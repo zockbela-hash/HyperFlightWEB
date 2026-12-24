@@ -520,24 +520,57 @@ export class GameSimulation {
       }
     }
 
+    const prevStyle = p.controlStyle;
     p.controlStyle = inp.flightControlStyle === 'chase' ? 'chase' : 'classic';
+
+    if (p.controlStyle === 'chase' && prevStyle !== 'chase') {
+      // Seed persistent 3D target circle smoothly ahead of current nose when switching into chase mode
+      p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
+      p.chasePitch = Math.asin(clamp(p.fwd[1], -0.92, 0.92));
+      const cp = Math.cos(p.chasePitch);
+      p.chaseDir = [Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp];
+    }
 
     if (p.trick === null) {
       if (p.controlStyle === 'chase') {
-        // War Thunder Arcade "Verfolgend": player moves white target circle directly;
-        // the aircraft's green nose crosshair is computed from real 3D p.fwd in hud.js!
-        if (inp.useDirectAim) {
+        const mode = inp.inputMode || (inp.useDirectAim ? 'mouse' : 'keyboard');
+        if (mode === 'mouse') {
+          // Mouse mode: cursor stays where you put it on screen, directly steering the red target circle
           const aimBlend = 1.0 - Math.exp(-22.0 * dt);
           p.chaseX += (clamp(inp.aimX, -0.95, 0.95) - p.chaseX) * aimBlend;
           p.chaseY += (clamp(inp.aimY, -0.88, 0.88) - p.chaseY) * aimBlend;
+          const dxScr = p.chaseX * (this.refW * PLAYER.RETICLE_SPAN_X);
+          const dyScr = p.chaseY * (this.refW * 0.48 * PLAYER.RETICLE_SPAN_Y);
+          p.chaseDir = vNorm(
+            vAdd(
+              this.camFwd,
+              vAdd(vMul(this.camRight, dxScr / this.fovX), vMul(this.camUp, dyScr / this.fovY)),
+            ),
+          );
+          p.chaseYaw = Math.atan2(p.chaseDir[0], p.chaseDir[2]);
+          p.chasePitch = Math.asin(clamp(p.chaseDir[1], -0.92, 0.92));
         } else {
-          // Pure keyboard: integrate white circle position and hold it where aimed
-          const inX = (inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0);
-          const rawY = (inp.up ? 1.0 : 0.0) - (inp.down ? 1.0 : 0.0);
-          const inY = inp.kbInvertY ? -rawY : rawY;
-          const retSpd = PLAYER.RETICLE_SPEED * (inp.reticleSpeedScale || 1.0) * 0.95;
-          p.chaseX = clamp(p.chaseX + inX * retSpd * dt, -0.95, 0.95);
-          p.chaseY = clamp(p.chaseY + inY * retSpd * dt, -0.88, 0.88);
+          // Controller / Touch / Keyboard: TRUE TANK-TURRET / WAR THUNDER AIM!
+          // Joystick/keys rotate persistent 3D (chaseYaw, chasePitch).
+          // Releasing the stick leaves the red circle LOCKED at that exact 3D direction in the sky!
+          const inX = inp.useDirectAim
+            ? (Math.abs(inp.aimX) > 0.04 ? clamp(inp.aimX, -1.0, 1.0) : 0.0)
+            : ((inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0));
+          const rawY = inp.useDirectAim
+            ? (Math.abs(inp.aimY) > 0.04 ? clamp(inp.aimY, -1.0, 1.0) : 0.0)
+            : ((inp.up ? 1.0 : 0.0) - (inp.down ? 1.0 : 0.0));
+          const inY = (!inp.useDirectAim && inp.kbInvertY) ? -rawY : rawY;
+
+          const yawSpd = 2.05 * (inp.reticleSpeedScale || 1.0);
+          const pitchSpd = 1.65 * (inp.reticleSpeedScale || 1.0);
+          p.chaseYaw = (p.chaseYaw || 0) + inX * yawSpd * dt;
+          p.chasePitch = clamp((p.chasePitch || 0) + inY * pitchSpd * dt, -1.18, 1.18);
+          const cp = Math.cos(p.chasePitch);
+          p.chaseDir = vNorm([
+            Math.sin(p.chaseYaw) * cp,
+            Math.sin(p.chasePitch),
+            Math.cos(p.chaseYaw) * cp,
+          ]);
         }
         p.retX = p.chaseX;
         p.retY = p.chaseY;
@@ -591,6 +624,9 @@ export class GameSimulation {
         p.retY = 0.0;
         p.chaseX = 0.0;
         p.chaseY = 0.0;
+        p.chaseYaw = Math.atan2(horiz[0], horiz[2]);
+        p.chasePitch = 0.0;
+        p.chaseDir = [...horiz];
         this.showMsg('STABILISIERT', 0.8);
       }
     }
@@ -889,26 +925,14 @@ export class GameSimulation {
       orthonormalize(p);
     } else {
       if (p.controlStyle === 'chase') {
-        // War Thunder Arcade "Verfolgend" (TRUE Instructor Physics — NO Math.tan(fovX) bug!):
-        // Convert white screen circle (chaseX, chaseY) directly to world unit direction using exact sim projection!
-        const dxScr = p.chaseX * (this.refW * PLAYER.RETICLE_SPAN_X);
-        const dyScr = p.chaseY * (this.refW * 0.48 * PLAYER.RETICLE_SPAN_Y);
-        const desiredDir = vNorm(
-          vAdd(
-            this.camFwd,
-            vAdd(
-              vMul(this.camRight, dxScr / this.fovX),
-              vMul(this.camUp, dyScr / this.fovY),
-            ),
-          ),
-        );
-
+        // Autonomous War Thunder / Turret Instructor: fly aircraft straight toward persistent 3D p.chaseDir!
+        const desiredDir = p.chaseDir ? vNorm(p.chaseDir) : [...p.fwd];
         const localX = vDot(desiredDir, p.right);
         const localY = vDot(desiredDir, p.up);
 
-        // Smooth agile nose tracking (pitch & yaw right toward the white circle!)
-        const pitchRate = clamp(localY * 5.6, -3.4, 3.4);
-        const yawRate = clamp(localX * 4.2, -2.6, 2.6);
+        // Agile pitch & yaw rates chasing the red target circle
+        const pitchRate = clamp(localY * 5.8, -3.5, 3.5);
+        const yawRate = clamp(localX * 4.4, -2.7, 2.7);
 
         if (Math.abs(pitchRate) > 1e-4) {
           const ang = -pitchRate * dt;
@@ -921,17 +945,17 @@ export class GameSimulation {
           p.right = rotateAxis(p.right, p.up, ang);
         }
 
-        // Authentic War Thunder instructor auto-bank: roll wings into the turn, level out when aligned
+        // Authentic War Thunder auto-bank: roll wings into the turn, level out smoothly once aligned
         if (!inp.rollL && !inp.rollR && Math.abs(p.fwd[1]) < 0.88) {
           const horizRight = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
           const horizUp = vCross(p.fwd, horizRight);
           const turnErrX = vDot(desiredDir, horizRight);
-          const bankAngle = clamp(turnErrX * 2.1, -1.15, 1.15);
+          const bankAngle = clamp(turnErrX * 2.2, -1.15, 1.15);
           const desiredUp = vAdd(
             vMul(horizUp, Math.cos(bankAngle)),
             vMul(horizRight, Math.sin(bankAngle)),
           );
-          const rollBlend = 1.0 - Math.exp(-5.8 * dt);
+          const rollBlend = 1.0 - Math.exp(-6.0 * dt);
           p.up = vNorm(vLerp(p.up, desiredUp, rollBlend));
         }
       } else {
@@ -989,9 +1013,17 @@ export class GameSimulation {
         }
       }
 
-      const camLerp = 1.0 - Math.exp(-9.0 * dt);
-      this.camFwd = vNorm(vLerp(this.camFwd, p.fwd, camLerp));
-      this.camUp = vNorm(vLerp(this.camUp, p.up, camLerp));
+      if (p.controlStyle === 'chase') {
+        // War Thunder / Tank-Turret Camera: camera looks smoothly at the persistent red target circle with level horizon!
+        const camGoal = p.chaseDir ? vNorm(vLerp(p.fwd, p.chaseDir, 0.72)) : p.fwd;
+        const camLerp = 1.0 - Math.exp(-10.0 * dt);
+        this.camFwd = vNorm(vLerp(this.camFwd, camGoal, camLerp));
+        this.camUp = vNorm(vLerp(this.camUp, [0.0, 1.0, 0.0], 1.0 - Math.exp(-8.0 * dt)));
+      } else {
+        const camLerp = 1.0 - Math.exp(-9.0 * dt);
+        this.camFwd = vNorm(vLerp(this.camFwd, p.fwd, camLerp));
+        this.camUp = vNorm(vLerp(this.camUp, p.up, camLerp));
+      }
     }
 
     // Finalize chase camera

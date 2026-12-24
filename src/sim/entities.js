@@ -22,6 +22,9 @@ export function createPlane(id = 1) {
     retY: 0.0,
     chaseX: 0.0,
     chaseY: 0.0,
+    chaseYaw: 0.0,
+    chasePitch: 0.0,
+    chaseDir: [0.0, 0.0, 1.0],
     controlStyle: 'classic',
 
     speed: PLAYER.SPEED_CRUISE,

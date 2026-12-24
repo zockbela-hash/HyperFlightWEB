@@ -529,8 +529,27 @@ export class GameHUD {
       if (this.elChaseCursor) {
         this.elChaseCursor.classList.toggle('hidden', !isChase);
         if (isChase) {
-          const cx = vw * 0.5 + (p.chaseX ?? p.retX) * (vw * PLAYER.RETICLE_SPAN_X);
-          const cy = vh * 0.5 - (p.chaseY ?? p.retY) * (vh * PLAYER.RETICLE_SPAN_Y);
+          let cx = vw * 0.5 + (p.chaseX ?? p.retX) * (vw * PLAYER.RETICLE_SPAN_X);
+          let cy = vh * 0.5 - (p.chaseY ?? p.retY) * (vh * PLAYER.RETICLE_SPAN_Y);
+          if (p.chaseDir) {
+            const tgtPt = [
+              p.pos[0] + p.chaseDir[0] * 140,
+              p.pos[1] + p.chaseDir[1] * 140,
+              p.pos[2] + p.chaseDir[2] * 140,
+            ];
+            const projTgt = renderer.projectSimPoint(tgtPt);
+            if (projTgt) {
+              cx = Math.max(40, Math.min(vw - 40, projTgt.x));
+              cy = Math.max(48, Math.min(vh - 48, projTgt.y));
+            } else {
+              // Behind camera: pin red circle cleanly to left/right/top/bottom screen edge toward target
+              const rx = p.chaseDir[0] * sim.camRight[0] + p.chaseDir[1] * sim.camRight[1] + p.chaseDir[2] * sim.camRight[2];
+              const ry = p.chaseDir[0] * sim.camUp[0] + p.chaseDir[1] * sim.camUp[1] + p.chaseDir[2] * sim.camUp[2];
+              const len = Math.hypot(rx, ry) || 1;
+              cx = Math.max(40, Math.min(vw - 40, vw * 0.5 + (rx / len) * vw * 0.44));
+              cy = Math.max(48, Math.min(vh - 48, vh * 0.5 - (ry / len) * vh * 0.42));
+            }
+          }
           this.elChaseCursor.style.left = `${cx}px`;
           this.elChaseCursor.style.top = `${cy}px`;
           this.elChaseCursor.classList.toggle('locked', Boolean(p.lockEnabled && p.lockedTargetId));
