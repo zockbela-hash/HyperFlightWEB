@@ -239,14 +239,15 @@ export class InputManager {
       return;
     }
 
-    if (e.code === 'Escape' && !e.repeat) {
-      e.preventDefault();
-      if (this.onQuickKey) this.onQuickKey('esc');
+    // Steam Deck fix: ignore desktop-mapped keyboard input (including B->Escape) during active Gamepad flight;
+    // the native Menu/Start button (button 9) handles Pause/Resume via sampleGamepad().
+    if (this.mode === 'gamepad' && this.gamepadConnected) {
       return;
     }
 
-    // Steam Deck fix: ignore desktop-mapped keyboard input during active Gamepad flight
-    if (this.mode === 'gamepad' && this.gamepadConnected) {
+    if (e.code === 'Escape' && !e.repeat) {
+      e.preventDefault();
+      if (this.onQuickKey) this.onQuickKey('esc');
       return;
     }
 

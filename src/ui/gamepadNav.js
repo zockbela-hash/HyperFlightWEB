@@ -322,8 +322,8 @@ export class GamepadMenuNavigator {
       }
     }
 
-    // B button closes current modal / goes back
-    if (pressed(1) && this.onBack) {
+    // B button closes current sub-modal / goes back (never toggles Pause; Start / ≡ button 9 owns Pause)
+    if (pressed(1) && container.id !== 'pause-screen' && this.onBack) {
       this.syncInputButtons(btns);
       this.sound?.uiBack?.();
       this.onBack(container.id);

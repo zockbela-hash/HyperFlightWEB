@@ -308,7 +308,7 @@ export class GameHUD {
     setText('lbl-lock-hint', isTouch ? 'Ziel' : `Ziel ${lbl('toggleLock')}`);
     setText('lbl-flare-hint', isTouch ? 'Flares' : `Flares ${lbl('flare')}`);
     setText('lbl-restart-hint', isGp ? 'NOCHMAL ABHEBEN [A]' : isTouch ? 'NOCHMAL ABHEBEN' : 'NOCHMAL ABHEBEN [R]');
-    setText('lbl-pause-resume-hint', isGp ? 'START / B' : isTouch ? 'TIPPEN' : 'ESC');
+    setText('lbl-pause-resume-hint', isGp ? 'START' : isTouch ? 'TIPPEN' : 'ESC');
     setText('lbl-skip-intro', isGp ? 'ÜBERSPRINGEN [A]' : isTouch ? 'ÜBERSPRINGEN' : 'ÜBERSPRINGEN [LEERTASTE]');
     setText('stall-alert', isGp
       ? `! STALL — ZU LANGSAM! [${gp('cobra')}] LOSLASSEN !`
