@@ -1,0 +1,646 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>HyperFlightWEB — 3D Low-Poly Luftkampf</title>
+    <meta name="description" content="HyperFlightWEB: 3D-Kampfjet im facettierten Low-Poly-Stil über prozeduralen Ozean- und Inselwelten. Mit Flugtricks, Bossen, Fotomodus, Cockpit-Touch-Steuerung & VS-Modus." />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="HyperFlightWEB" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230b3c75'/%3E%3Cpolygon points='32,8 54,48 32,40 10,48' fill='%2338bdf8'/%3E%3Cpolygon points='32,8 54,48 32,40' fill='%23bae6fd'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <canvas id="game-canvas" aria-label="HyperFlightWEB 3D-Spielfeld"></canvas>
+
+    <!-- In-Game Cockpit HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-top-bar">
+        <div class="hud-left-stack">
+          <div class="cockpit-bezel hud-cluster">
+            <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
+            <div class="mfd-screen hud-mfd-row">
+              <div class="hud-stat">
+                <span class="hud-label">Score</span>
+                <span class="hud-value"><span id="hud-score">000000</span><span id="hud-combo" class="combo-badge hidden">x2</span></span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">Best</span>
+                <span class="hud-value amber" id="hud-high">000000</span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">Hülle</span>
+                <div class="hp-pips" id="hud-hp"></div>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">Raketen</span>
+                <div class="missile-pips">
+                  <div id="hud-missiles" style="display:flex;gap:4px;"></div>
+                  <span class="msl-cd" id="hud-missile-cd">MAX</span>
+                </div>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">Ziel [T]</span>
+                <span class="hud-value" id="hud-lock">AUS</span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">Flares [G]</span>
+                <span class="hud-value emerald" id="hud-flares">BEREIT</span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">ALT</span>
+                <span class="hud-value cyan" id="hud-alt">32m</span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">SPD</span>
+                <span class="hud-value" id="hud-spd">480</span>
+              </div>
+              <div class="hud-stat">
+                <span class="hud-label">Welle</span>
+                <span class="hud-value cyan" id="hud-wave">1</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hud-sub-row">
+            <button id="hud-mode-btn" class="cockpit-switch-btn" type="button">
+              <span class="switch-led on"></span>
+              <span id="hud-mode-label">MODUS: Maus + Tastatur</span>
+            </button>
+            <button id="hud-setup-btn" class="cockpit-switch-btn" type="button">
+              <span class="switch-led amber"></span>
+              <span>SETUP</span>
+            </button>
+            <div class="hud-status-tags" id="hud-status-tags"></div>
+          </div>
+        </div>
+
+        <div class="hud-nav">
+          <div class="cockpit-bezel compass-housing">
+            <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
+            <div class="mfd-screen compass-box">
+              <div class="compass-pointer">▼</div>
+              <div class="compass-tape" id="compass-tape">   ·  N  ·   </div>
+              <div class="compass-hdg" id="compass-hdg">000° N</div>
+            </div>
+          </div>
+          <div class="cockpit-bezel radar-housing">
+            <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
+            <div class="radar-scope">
+              <canvas id="radar-canvas" width="128" height="128"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="center-banners">
+        <div id="boss-bar-wrap" class="cockpit-bezel boss-bar-wrap hidden">
+          <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
+          <div class="boss-inner">
+            <div class="boss-name">
+              <span id="boss-name">BOSS</span>
+              <span id="boss-hp-text">0/0</span>
+            </div>
+            <div class="boss-track"><div id="boss-fill" class="boss-fill" style="width:100%"></div></div>
+          </div>
+        </div>
+        <div id="sam-alert" class="alert-banner sam hidden"></div>
+        <div id="stall-alert" class="alert-banner stall hidden">! STALL — ZU LANGSAM! [S] LOSLASSEN !</div>
+        <div id="flash-msg" class="alert-banner flash hidden"></div>
+      </div>
+
+      <div id="reticle">
+        <div class="ring"></div>
+        <div class="tick t"></div>
+        <div class="tick b"></div>
+        <div class="tick l"></div>
+        <div class="tick r"></div>
+        <div class="dot"></div>
+      </div>
+
+      <div id="lock-marker" class="hidden">
+        <div id="lock-tag" class="lock-tag">[LOCK]</div>
+        <div id="lock-frame" class="lock-frame"></div>
+        <div id="lock-dist" class="lock-dist">0m</div>
+      </div>
+
+      <div class="cockpit-strip-footer hud-footer" id="hud-footer"></div>
+    </div>
+
+    <!-- Photo Mode — Recon Pod Camera Strip -->
+    <div id="photo-hud" class="hidden">
+      <div class="cockpit-bezel photo-top" id="photo-top">
+        <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
+        <div class="mfd-screen photo-top-inner">
+          <span class="switch-led cyan"></span>
+          <strong style="color:#38bdf8;">RECON CAM · PAUSE</strong>
+          <span id="photo-info">DISTANZ 9.5m</span>
+          <span class="photo-hint">ZIEHEN: DREHEN · PINCH / E·Q: ZOOM</span>
+        </div>
+      </div>
+      <div class="cockpit-bezel photo-actions" id="photo-actions">
+        <button id="photo-btn-zin" class="cp-key" type="button"><span class="btn-led cyan"></span>ZOOM + [E]</button>
+        <button id="photo-btn-zout" class="cp-key" type="button"><span class="btn-led cyan"></span>ZOOM − [Q]</button>
+        <button id="photo-btn-shot" class="cp-key primary" type="button"><span class="btn-led cyan"></span>AUSLÖSER · PNG</button>
+        <button id="photo-btn-hud" class="cp-key" type="button"><span class="btn-led amber"></span>HUD [H]</button>
+        <button id="photo-btn-exit" class="cp-key danger" type="button"><span class="btn-led red"></span>ZURÜCK [P]</button>
+      </div>
+    </div>
+
+    <!-- Touch Controls — Physical Cockpit Console for iPad / Mobile -->
+    <div id="touch-ui" class="hidden">
+      <!-- FCS Maneuver Switch Bank -->
+      <div id="touch-tricks-panel" class="cockpit-bezel touch-tricks-panel">
+        <div class="edit-overlay-bar">
+          <button type="button" class="edit-scale-minus">−</button>
+          <span>ZIEHEN</span>
+          <button type="button" class="edit-scale-plus">+</button>
+        </div>
+        <span class="panel-plate">FCS // MANÖVER</span>
+        <div class="touch-tricks-row">
+          <button id="tb-roll-l" class="cp-switch" type="button"><span class="btn-led cyan"></span>↺ ROLL</button>
+          <button id="tb-cobra" class="cp-switch amber" type="button"><span class="btn-led amber"></span>COBRA</button>
+          <button id="tb-turn180" class="cp-switch" type="button"><span class="btn-led cyan"></span>180°</button>
+          <button id="tb-roll-r" class="cp-switch" type="button"><span class="btn-led cyan"></span>ROLL ↻</button>
+        </div>
+      </div>
+
+      <!-- Octagonal Flight Stick Base & Faceted Hat Switch Knob -->
+      <div id="touch-stick-housing" class="cockpit-bezel touch-stick-housing">
+        <div class="edit-overlay-bar">
+          <button type="button" class="edit-scale-minus">−</button>
+          <span>ZIEHEN</span>
+          <button type="button" class="edit-scale-plus">+</button>
+        </div>
+        <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
+        <div id="touch-stick" class="touch-stick-zone">
+          <div class="stick-boot-ring r1"></div>
+          <div class="stick-boot-ring r2"></div>
+          <div class="stick-axis-x"></div>
+          <div class="stick-axis-y"></div>
+          <div id="touch-stick-knob" class="touch-stick-knob">
+            <div class="knob-cap"></div>
+          </div>
+        </div>
+        <span class="panel-plate bottom">STEUERKNÜPPEL</span>
+      </div>
+
+      <!-- Weapons & Throttle Switch Panel -->
+      <div id="touch-weapons-panel" class="cockpit-bezel touch-weapons-panel">
+        <div class="edit-overlay-bar">
+          <button type="button" class="edit-scale-minus">−</button>
+          <span>ZIEHEN</span>
+          <button type="button" class="edit-scale-plus">+</button>
+        </div>
+        <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
+        <span class="panel-plate">WAFFEN &amp; SCHUB</span>
+        <div class="touch-right-pad">
+          <button id="tb-lock" class="cp-touch-btn" type="button"><span class="btn-led green"></span><span>ZIEL</span></button>
+          <button id="tb-missile" class="cp-touch-btn" type="button"><span class="btn-led cyan"></span><span>RAKETE</span></button>
+          <button id="tb-photo" class="cp-touch-btn" type="button"><span class="btn-led amber"></span><span>FOTO</span></button>
+          <button id="tb-boost" class="cp-touch-btn throttle boost" type="button"><span class="throttle-grip"></span><span>BOOST</span></button>
+          <button id="tb-brake" class="cp-touch-btn throttle brake" type="button"><span class="throttle-grip"></span><span>BREMS</span></button>
+          <button id="tb-flare" class="cp-touch-btn" type="button"><span class="btn-led amber"></span><span>FLARE</span></button>
+          <button id="tb-fire" class="cp-touch-btn fire-bar" type="button"><span class="fire-stripes"></span><span class="fire-label">MASTER FEUER</span></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Touch Layout Edit Bar -->
+    <div id="layout-edit-bar" class="cockpit-bezel layout-edit-bar hidden">
+      <div class="mfd-screen layout-edit-inner">
+        <span class="switch-led cyan"></span>
+        <strong>TOUCH-LAYOUT EDITIEREN</strong>
+        <span class="photo-hint">PANELS ZIEHEN · − / + GRÖSSE</span>
+        <button id="btn-layout-reset" class="cp-key" type="button"><span class="btn-led amber"></span>RESET</button>
+        <button id="btn-layout-done" class="cp-key primary" type="button"><span class="btn-led green"></span>FERTIG</button>
+      </div>
+    </div>
+
+    <!-- Control Settings MFD Modal -->
+    <section id="settings-modal" class="overlay-screen hidden" style="z-index:40;">
+      <div class="cockpit-console settings-panel">
+        <span class="rivet tl big"></span><span class="rivet tr big"></span><span class="rivet bl big"></span><span class="rivet br big"></span>
+
+        <div class="console-header-strip">
+          <div class="annunciators">
+            <span class="ann-lamp cyan">CONFIG // FCS</span>
+            <span class="ann-lamp amber">REMAP</span>
+          </div>
+          <button id="btn-settings-reset" class="cp-key" type="button" style="padding:5px 10px;font-size:10px;"><span class="btn-led amber"></span>STANDARD</button>
+        </div>
+
+        <div class="st-tabs">
+          <button type="button" class="st-tab active" data-tab="kb">TASTATUR &amp; MAUS</button>
+          <button type="button" class="st-tab" data-tab="gp">CONTROLLER / DECK</button>
+          <button type="button" class="st-tab" data-tab="touch">TOUCH-LAYOUT</button>
+        </div>
+
+        <div class="mfd-bevel-frame">
+          <div class="mfd-screen settings-mfd">
+            <!-- Tab: Keyboard & Mouse -->
+            <div class="st-pane" data-pane="kb">
+              <div class="st-sliders">
+                <label class="st-slider-row">
+                  <span>Maus-Empfindlichkeit</span>
+                  <input id="st-mouse-sens" type="range" min="0.5" max="2.5" step="0.05" value="1" />
+                  <strong id="st-mouse-sens-val">1.00×</strong>
+                </label>
+                <label class="st-slider-row">
+                  <span>Tastatur-Lenktempo</span>
+                  <input id="st-kb-sens" type="range" min="0.5" max="2.0" step="0.05" value="1" />
+                  <strong id="st-kb-sens-val">1.00×</strong>
+                </label>
+                <div class="st-checks">
+                  <label class="st-check"><input id="st-mouse-inv" type="checkbox" /><span>Maus Y-Achse invertieren</span></label>
+                  <label class="st-check"><input id="st-kb-inv" type="checkbox" /><span>Tastatur Y-Achse invertieren</span></label>
+                </div>
+              </div>
+              <div class="st-section-title">TASTENBELEGUNG (KLICKEN → NEUE TASTE DRÜCKEN · ESC ABBRECHEN)</div>
+              <div id="settings-kb-binds" class="bind-grid"></div>
+            </div>
+
+            <!-- Tab: Controller / Steam Deck -->
+            <div class="st-pane hidden" data-pane="gp">
+              <div id="settings-gp-status" class="gp-status-strip"></div>
+              <div class="st-sliders">
+                <label class="st-slider-row">
+                  <span>Stick-Empfindlichkeit</span>
+                  <input id="st-gp-sens" type="range" min="0.5" max="2.5" step="0.05" value="1.1" />
+                  <strong id="st-gp-sens-val">1.10×</strong>
+                </label>
+                <label class="st-slider-row">
+                  <span>Stick-Totzone</span>
+                  <input id="st-gp-dz" type="range" min="0.04" max="0.35" step="0.01" value="0.14" />
+                  <strong id="st-gp-dz-val">14%</strong>
+                </label>
+                <div class="st-checks">
+                  <label class="st-check"><input id="st-gp-inv" type="checkbox" /><span>Stick Y-Achse invertieren</span></label>
+                </div>
+              </div>
+              <div class="st-section-title">CONTROLLER-BELEGUNG (KLICKEN → KNOPF AM GAMEPAD DRÜCKEN)</div>
+              <div id="settings-gp-binds" class="bind-grid"></div>
+            </div>
+
+            <!-- Tab: Touch Layout -->
+            <div class="st-pane hidden" data-pane="touch">
+              <div class="st-sliders">
+                <label class="st-slider-row">
+                  <span>Stick-Empfindlichkeit</span>
+                  <input id="st-touch-sens" type="range" min="0.5" max="2.5" step="0.05" value="1" />
+                  <strong id="st-touch-sens-val">1.00×</strong>
+                </label>
+                <div class="st-checks">
+                  <label class="st-check"><input id="st-touch-inv" type="checkbox" /><span>Stick Y-Achse invertieren</span></label>
+                </div>
+              </div>
+              <div class="st-section-title">GRÖSSE DER TOUCH-ELEMENTE</div>
+              <div class="st-sliders">
+                <label class="st-slider-row">
+                  <span>Steuerknüppel</span>
+                  <input id="st-scale-stick" type="range" min="0.6" max="1.5" step="0.05" value="1" />
+                  <strong id="st-scale-stick-val">100%</strong>
+                </label>
+                <label class="st-slider-row">
+                  <span>FCS // Manöver</span>
+                  <input id="st-scale-tricks" type="range" min="0.6" max="1.5" step="0.05" value="1" />
+                  <strong id="st-scale-tricks-val">100%</strong>
+                </label>
+                <label class="st-slider-row">
+                  <span>Waffen &amp; Schub</span>
+                  <input id="st-scale-weapons" type="range" min="0.6" max="1.5" step="0.05" value="1" />
+                  <strong id="st-scale-weapons-val">100%</strong>
+                </label>
+              </div>
+              <div style="margin-top:14px;">
+                <button id="btn-edit-touch-layout" class="cp-key primary" type="button" style="width:100%;justify-content:center;padding:12px;">
+                  <span class="btn-led cyan"></span>POSITIONEN LIVE AUF DEM BILDSCHIRM VERSCHIEBEN
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="console-bottom-deck" style="justify-content:flex-end;">
+          <button id="btn-settings-close" class="cp-key primary" type="button" style="padding:11px 22px;">
+            <span class="btn-led green"></span>SPEICHERN &amp; SCHLIESSEN
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Start Screen — Cockpit MFD Preflight Console -->
+    <section id="start-screen" class="overlay-screen">
+      <div class="cockpit-console menu-panel">
+        <span class="rivet tl big"></span><span class="rivet tr big"></span><span class="rivet bl big"></span><span class="rivet br big"></span>
+
+        <div class="console-header-strip">
+          <div class="annunciators">
+            <span class="ann-lamp green">PWR OK</span>
+            <span class="ann-lamp cyan">AVIONICS</span>
+            <span class="ann-lamp amber">MFD-01</span>
+          </div>
+          <span id="start-highscore" class="highscore-inline">REC 000000</span>
+        </div>
+
+        <div class="mfd-bevel-frame">
+          <div class="mfd-screen main-mfd">
+            <div class="mfd-title-row">
+              <div>
+                <div class="mfd-kicker">FLIGHT SYSTEMS // READY</div>
+                <h1 class="brand-title">HyperFlight<span>WEB</span></h1>
+              </div>
+              <div class="mfd-badge-block">
+                <div class="mfd-mini-label">ENGINES</div>
+                <div class="mfd-mini-val green">2× ONLINE</div>
+              </div>
+            </div>
+            <p class="brand-sub">Facettiertes Low-Poly 3D-Luftkampfspiel über endlosem Ozean &amp; prozeduralen Inseln.</p>
+
+            <div class="mode-selector">
+              <div class="mode-selector-label">FCS // STEUERUNGSMODUS WÄHLEN</div>
+              <div class="mode-pills mode-pills-4">
+                <button type="button" class="mode-pill active" data-mode="mouse">
+                  <span class="toggle-well"><span class="toggle-nub"></span></span>
+                  <span class="mode-pill-text"><strong>Maus + Tastatur</strong><small>DESKTOP</small></span>
+                </button>
+                <button type="button" class="mode-pill" data-mode="keyboard">
+                  <span class="toggle-well"><span class="toggle-nub"></span></span>
+                  <span class="mode-pill-text"><strong>Nur Tastatur</strong><small>KLASSISCH</small></span>
+                </button>
+                <button type="button" class="mode-pill" data-mode="touch">
+                  <span class="toggle-well"><span class="toggle-nub"></span></span>
+                  <span class="mode-pill-text"><strong>Touch (Mobile)</strong><small>IPAD / TABLET</small></span>
+                </button>
+                <button type="button" class="mode-pill" data-mode="gamepad">
+                  <span class="toggle-well"><span class="toggle-nub"></span></span>
+                  <span class="mode-pill-text"><strong>Controller</strong><small>STEAM DECK</small></span>
+                </button>
+              </div>
+            </div>
+
+            <div id="controls-grid" class="controls-grid"></div>
+          </div>
+        </div>
+
+        <div class="console-bottom-deck">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <div class="hazard-guard">
+              <button id="btn-launch" class="btn-launch" type="button">
+                <span class="launch-led"></span>
+                <span>ABHEBEN</span>
+                <span class="launch-sub">ENGAGE // START</span>
+              </button>
+            </div>
+            <button id="btn-open-vs" class="cp-key" type="button" style="padding:14px 18px;background:linear-gradient(180deg, rgba(255,255,255,0.28) 0%, transparent 48%), linear-gradient(180deg, #ff9914 0%, #a34700 100%);border-color:#ffe2a8;border-bottom-color:#4d2000;">
+              <span class="btn-led green"></span>VS-MODUS
+            </button>
+            <button id="btn-open-settings" class="cp-key" type="button" style="padding:14px 16px;">
+              <span class="btn-led amber"></span>SETUP
+            </button>
+          </div>
+          <div class="deck-status">
+            <div class="deck-row"><span>ARMAMENT</span><strong class="green">LASER + 2× MSL</strong></div>
+            <div class="deck-row"><span>COUNTERMEASURES</span><strong class="amber">FLARES RDY</strong></div>
+            <div class="deck-row"><span>TERRAIN</span><strong class="cyan">PACIFIC GRID</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VS Multiplayer Lobby Modal -->
+    <section id="vs-modal" class="overlay-screen hidden" style="z-index:38;">
+      <div class="cockpit-console vs-panel">
+        <span class="rivet tl big"></span><span class="rivet tr big"></span><span class="rivet bl big"></span><span class="rivet br big"></span>
+
+        <div class="console-header-strip">
+          <div class="annunciators">
+            <span class="ann-lamp amber">VS // DOGFIGHT</span>
+            <span class="ann-lamp cyan">1V1 – 4V4</span>
+          </div>
+          <button id="vs-btn-close" class="cp-key" type="button" style="padding:5px 12px;font-size:11px;"><span class="btn-led red"></span>ZURÜCK</button>
+        </div>
+
+        <div class="mfd-bevel-frame">
+          <div class="mfd-screen vs-mfd">
+            <!-- Profile strip -->
+            <div class="vs-profile-row">
+              <label class="vs-field">
+                <span>PILOTENNAME</span>
+                <input id="vs-name-input" type="text" maxlength="14" value="PILOT" />
+              </label>
+              <div class="vs-field">
+                <span>LACKIERUNG</span>
+                <div id="vs-color-swatches" class="color-swatches"></div>
+              </div>
+            </div>
+
+            <!-- Setup View: Host OR Join -->
+            <div id="vs-setup-view" class="vs-split">
+              <div class="vs-col">
+                <div class="st-section-title">SERVER HOSTEN (INTEGRIERT)</div>
+                <p class="vs-note">Startet den VS-Server direkt in der App. Kein externes Programm nötig!</p>
+                <button id="vs-btn-host" class="cp-key primary" type="button" style="width:100%;justify-content:center;padding:12px;">
+                  <span class="btn-led green"></span>SERVER STARTEN
+                </button>
+                <button id="vs-btn-stop-host" class="cp-key danger hidden" type="button" style="width:100%;justify-content:center;padding:10px;margin-top:8px;">
+                  <span class="btn-led red"></span>SERVER STOPPEN
+                </button>
+
+                <div id="vs-host-info" class="vs-host-info hidden">
+                  <div class="vs-code-label">BEITRITTSCODE</div>
+                  <div class="vs-code-box">
+                    <strong id="vs-join-code-display">HF-XXXXX-XXXXX</strong>
+                    <button id="vs-btn-copy-code" class="cp-key" type="button" style="padding:4px 10px;font-size:10px;">KOPIEREN</button>
+                  </div>
+                  <div class="vs-meta-line">IP: <strong id="vs-host-ip-display">—</strong></div>
+                  <div class="vs-meta-line">
+                    iPad/Browser: <strong id="vs-web-url-display">—</strong>
+                    <button id="vs-btn-copy-url" class="vs-mini-copy" type="button">COPY</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="vs-col">
+                <div class="st-section-title">BEITRETEN (CODE / IP / LAN)</div>
+                <input id="vs-join-input" class="vs-join-input" type="text" placeholder="HF-XXXXX-XXXXX oder 192.168.1.10" />
+                <div style="display:flex;gap:8px;margin-top:8px;">
+                  <button id="vs-btn-join" class="cp-key primary" type="button" style="flex:1;justify-content:center;">
+                    <span class="btn-led cyan"></span>VERBINDEN
+                  </button>
+                  <button id="vs-btn-lan-scan" class="cp-key" type="button">
+                    <span class="btn-led amber"></span>LAN SUCHEN
+                  </button>
+                </div>
+                <div id="vs-lan-list" class="vs-lan-list"></div>
+              </div>
+            </div>
+
+            <!-- Lobby View: Roster & Configurable Rules -->
+            <div id="vs-lobby-view" class="hidden">
+              <div class="vs-lobby-top">
+                <span>CODE: <strong id="vs-lobby-code" style="color:#ffae19;">—</strong></span>
+                <button id="vs-btn-leave" class="cp-key danger" type="button" style="padding:5px 10px;font-size:10px;">TRENNEN</button>
+              </div>
+              <div class="vs-split" style="margin-top:10px;">
+                <div class="vs-col">
+                  <div class="st-section-title">SPIELER (1V1 – 4V4)</div>
+                  <div id="vs-player-roster" class="vs-roster"></div>
+                </div>
+                <div class="vs-col">
+                  <div class="st-section-title">MATCH-REGELN (HOST)</div>
+                  <div class="vs-rules-grid">
+                    <label><span>Modus</span>
+                      <select id="vs-rule-team">
+                        <option value="ffa">Jeder gegen Jeden (FFA)</option>
+                        <option value="teams">Teams (Blau vs Rot)</option>
+                      </select>
+                    </label>
+                    <label><span>Max. Spieler</span>
+                      <select id="vs-rule-max">
+                        <option value="2">2 (1v1)</option>
+                        <option value="4" selected>4 (2v2)</option>
+                        <option value="6">6 (3v3)</option>
+                        <option value="8">8 (4v4)</option>
+                      </select>
+                    </label>
+                    <label><span>Kill-Limit</span>
+                      <select id="vs-rule-kills">
+                        <option value="0">Unbegrenzt</option>
+                        <option value="3">3 Kills</option>
+                        <option value="5">5 Kills</option>
+                        <option value="10" selected>10 Kills</option>
+                        <option value="15">15 Kills</option>
+                        <option value="20">20 Kills</option>
+                      </select>
+                    </label>
+                    <label><span>Zeitlimit</span>
+                      <select id="vs-rule-time">
+                        <option value="0">Unbegrenzt</option>
+                        <option value="120">2 Minuten</option>
+                        <option value="180" selected>3 Minuten</option>
+                        <option value="300">5 Minuten</option>
+                        <option value="600">10 Minuten</option>
+                      </select>
+                    </label>
+                    <label><span>Respawn-Zeit</span>
+                      <select id="vs-rule-respawn">
+                        <option value="2">2 Sekunden</option>
+                        <option value="3" selected>3 Sekunden</option>
+                        <option value="5">5 Sekunden</option>
+                      </select>
+                    </label>
+                    <label class="st-check"><input id="vs-rule-ai" type="checkbox" /><span>KI-Gegner aktiv</span></label>
+                    <label class="st-check"><input id="vs-rule-sams" type="checkbox" checked /><span>Insel-SAMs aktiv</span></label>
+                  </div>
+                </div>
+              </div>
+              <div style="margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:12px;">
+                <span id="vs-wait-host" class="vs-note hidden">Warte darauf, dass der Host das Match startet…</span>
+                <button id="vs-btn-start-match" class="cp-key primary" type="button" style="padding:12px 26px;">
+                  <span class="btn-led green"></span>MATCH STARTEN
+                </button>
+              </div>
+            </div>
+
+            <div id="vs-status-msg" class="vs-status-msg"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- In-Game VS Overlay -->
+    <div id="vs-hud" class="hidden">
+      <div id="vs-match-bar" class="vs-match-bar"></div>
+      <div id="vs-killfeed" class="vs-killfeed"></div>
+      <div id="vs-nametags"></div>
+      <div id="vs-respawn-banner" class="vs-respawn-banner hidden"></div>
+    </div>
+
+    <!-- VS Match End Screen -->
+    <section id="vs-end-screen" class="overlay-screen hidden" style="z-index:39;">
+      <div class="cockpit-console menu-panel">
+        <span class="rivet tl big"></span><span class="rivet tr big"></span><span class="rivet bl big"></span><span class="rivet br big"></span>
+        <div class="console-header-strip">
+          <div class="annunciators">
+            <span class="ann-lamp green">MATCH END</span>
+            <span class="ann-lamp amber">SCOREBOARD</span>
+          </div>
+        </div>
+        <div class="mfd-bevel-frame">
+          <div class="mfd-screen main-mfd">
+            <div class="mfd-kicker">VS // ERGEBNIS</div>
+            <h1 id="vs-end-title" class="brand-title" style="font-size:36px;">SIEGER</h1>
+            <div id="vs-end-table" class="vs-end-table"></div>
+          </div>
+        </div>
+        <div class="console-bottom-deck">
+          <button id="vs-btn-rematch" class="cp-key primary" type="button" style="padding:12px 22px;"><span class="btn-led green"></span>REMATCH</button>
+          <div style="display:flex;gap:10px;">
+            <button id="vs-btn-end-lobby" class="cp-key" type="button">LOBBY</button>
+            <button id="vs-btn-end-menu" class="cp-key danger" type="button">HAUPTMENÜ</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over Screen — Black-Box Flight Recorder Debrief -->
+    <section id="game-over-screen" class="overlay-screen hidden">
+      <div class="cockpit-console menu-panel danger">
+        <span class="rivet tl big"></span><span class="rivet tr big"></span><span class="rivet bl big"></span><span class="rivet br big"></span>
+
+        <div class="console-header-strip">
+          <div class="annunciators">
+            <span class="ann-lamp red">MASTER WARN</span>
+            <span class="ann-lamp amber">EJECT</span>
+            <span class="ann-lamp red">SIGNAL LOST</span>
+          </div>
+          <span class="highscore-inline" style="color:#fca5a5;">BLACK BOX LOG</span>
+        </div>
+
+        <div class="mfd-bevel-frame">
+          <div class="mfd-screen main-mfd">
+            <div class="mfd-kicker" style="color:#ff5c5c;">FLIGHT RECORDER // DEBRIEF</div>
+            <h1 class="brand-title" style="color:#ff5c5c;">ABGESCHOSSEN</h1>
+            <p class="brand-sub">Mission beendet — Triebwerke stehen bereit für den nächsten Einsatz.</p>
+            <div class="stats-grid">
+              <div class="stat-tile">
+                <div class="hud-label">SCORE</div>
+                <div class="num" id="go-score" style="color:#fbbf24;">0</div>
+              </div>
+              <div class="stat-tile">
+                <div class="hud-label">HIGHSCORE</div>
+                <div class="num" id="go-high" style="color:#38bdf8;">0</div>
+              </div>
+              <div class="stat-tile">
+                <div class="hud-label">ERREICHTE WELLE</div>
+                <div class="num" id="go-wave">1</div>
+              </div>
+              <div class="stat-tile">
+                <div class="hud-label">ABSCHÜSSE</div>
+                <div class="num" id="go-kills">0</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="console-bottom-deck">
+          <div class="hazard-guard">
+            <button id="btn-restart" class="btn-launch" type="button">
+              <span class="launch-led"></span>
+              <span>NOCHMAL ABHEBEN [R]</span>
+              <span class="launch-sub">RE-ENGAGE</span>
+            </button>
+          </div>
+          <button id="btn-menu" class="cp-key" type="button" style="padding:14px 18px;"><span class="btn-led amber"></span>HAUPTMENÜ</button>
+        </div>
+      </div>
+    </section>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

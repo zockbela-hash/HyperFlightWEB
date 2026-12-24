@@ -1,0 +1,612 @@
+// HUD, 360° Radar Canvas, Live Compass Tape, Start/Game-Over Menus, Photo Mode UI, and Touch Controls.
+
+import { PLAYER } from '../core/constants.js';
+import { vDot, vLen, vSub } from '../core/math3d.js';
+import { formatGamepadButton, formatKeyCode } from '../input/settings.js';
+
+const MODE_LABELS = {
+  mouse: 'Maus + Tastatur',
+  keyboard: 'Nur Tastatur',
+  touch: 'Touch (Mobile)',
+  gamepad: 'Controller / Deck',
+};
+
+const CARDINALS = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+
+export class GameHUD {
+  constructor(inputMgr, callbacks) {
+    this.input = inputMgr;
+    this.cb = callbacks; // { onStart, onRestart, onQuit, onScreenshot }
+
+    this.$ = (id) => document.getElementById(id);
+
+    this.hud = this.$('hud');
+    this.photoHud = this.$('photo-hud');
+    this.touchUi = this.$('touch-ui');
+    this.startScreen = this.$('start-screen');
+    this.gameOverScreen = this.$('game-over-screen');
+
+    this.elScore = this.$('hud-score');
+    this.elCombo = this.$('hud-combo');
+    this.elHigh = this.$('hud-high');
+    this.elHp = this.$('hud-hp');
+    this.elMissiles = this.$('hud-missiles');
+    this.elMissileCd = this.$('hud-missile-cd');
+    this.elLock = this.$('hud-lock');
+    this.elFlares = this.$('hud-flares');
+    this.elAlt = this.$('hud-alt');
+    this.elSpd = this.$('hud-spd');
+    this.elWave = this.$('hud-wave');
+    this.elTags = this.$('hud-status-tags');
+    this.elModeBtn = this.$('hud-mode-btn');
+    this.elModeLabel = this.$('hud-mode-label');
+    this.elFooter = this.$('hud-footer');
+
+    this.elBossWrap = this.$('boss-bar-wrap');
+    this.elBossName = this.$('boss-name');
+    this.elBossHpText = this.$('boss-hp-text');
+    this.elBossFill = this.$('boss-fill');
+
+    this.elSamAlert = this.$('sam-alert');
+    this.elStallAlert = this.$('stall-alert');
+    this.elFlashMsg = this.$('flash-msg');
+
+    this.elReticle = this.$('reticle');
+    this.elLockMarker = this.$('lock-marker');
+    this.elLockFrame = this.$('lock-frame');
+    this.elLockTag = this.$('lock-tag');
+    this.elLockDist = this.$('lock-dist');
+
+    this.elCompassTape = this.$('compass-tape');
+    this.elCompassHdg = this.$('compass-hdg');
+    this.radarCanvas = this.$('radar-canvas');
+    this.radarCtx = this.radarCanvas.getContext('2d');
+
+    this.elPhotoInfo = this.$('photo-info');
+    this.elPhotoTop = this.$('photo-top');
+    this.elPhotoActions = this.$('photo-actions');
+
+    this.elStartHigh = this.$('start-highscore');
+    this.elControlsGrid = this.$('controls-grid');
+
+    this.elGoScore = this.$('go-score');
+    this.elGoHigh = this.$('go-high');
+    this.elGoWave = this.$('go-wave');
+    this.elGoKills = this.$('go-kills');
+
+    this.bindEvents();
+    this.buildHpPips();
+    this.buildMissilePips();
+    this.syncModeUI();
+  }
+
+  buildHpPips() {
+    this.elHp.innerHTML = '';
+    this.hpPips = [];
+    for (let i = 0; i < PLAYER.MAX_HP; i++) {
+      const pip = document.createElement('div');
+      pip.className = 'hp-pip full';
+      this.elHp.appendChild(pip);
+      this.hpPips.push(pip);
+    }
+  }
+
+  buildMissilePips() {
+    this.elMissiles.innerHTML = '';
+    this.mslPips = [];
+    for (let i = 0; i < PLAYER.MAX_MISSILES; i++) {
+      const tri = document.createElement('div');
+      tri.className = 'msl-tri ready';
+      this.elMissiles.appendChild(tri);
+      this.mslPips.push(tri);
+    }
+  }
+
+  bindEvents() {
+    this.$('btn-launch').addEventListener('click', () => this.cb.onStart());
+    this.$('btn-restart').addEventListener('click', () => this.cb.onRestart());
+    this.$('btn-menu').addEventListener('click', () => this.cb.onQuit());
+
+    // Mode switcher pills on Start Screen
+    document.querySelectorAll('.mode-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.input.setMode(btn.dataset.mode);
+        this.syncModeUI();
+      });
+    });
+
+    // In-game mode cycle button
+    this.elModeBtn.addEventListener('click', () => {
+      const order = ['mouse', 'keyboard', 'touch', 'gamepad'];
+      const next = order[(order.indexOf(this.input.mode) + 1) % order.length];
+      this.input.setMode(next);
+      this.syncModeUI();
+    });
+
+    // Photo mode buttons
+    this.$('photo-btn-shot').addEventListener('click', () => this.cb.onScreenshot());
+    this.$('photo-btn-hud').addEventListener('click', () => this.input.pulseTouchButton('hideHud'));
+    this.$('photo-btn-exit').addEventListener('click', () => this.input.pulseTouchButton('photo'));
+
+    const bindZoom = (id, delta) => {
+      const btn = this.$(id);
+      let timer = null;
+      const step = () => this.input.addPhotoZoom(delta);
+      const start = (e) => {
+        e.preventDefault();
+        step();
+        if (timer) clearInterval(timer);
+        timer = setInterval(step, 50);
+      };
+      const stop = () => {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      };
+      btn.addEventListener('pointerdown', start);
+      btn.addEventListener('pointerup', stop);
+      btn.addEventListener('pointercancel', stop);
+      btn.addEventListener('pointerleave', stop);
+    };
+    bindZoom('photo-btn-zin', -130);
+    bindZoom('photo-btn-zout', 130);
+
+    this.bindTouchControls();
+  }
+
+  bindTouchControls() {
+    const stick = this.$('touch-stick');
+    const knob = this.$('touch-stick-knob');
+    let stickPtrId = null;
+
+    const updateStick = (e) => {
+      const rect = stick.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width * 0.42;
+      let dx = e.clientX - cx;
+      let dy = e.clientY - cy;
+      const d = Math.hypot(dx, dy);
+      if (d > maxR) {
+        dx = (dx / d) * maxR;
+        dy = (dy / d) * maxR;
+      }
+      knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+      this.input.setTouchAim(dx / maxR, -dy / maxR);
+    };
+
+    stick.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      stickPtrId = e.pointerId;
+      stick.setPointerCapture(e.pointerId);
+      updateStick(e);
+    });
+    stick.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== stickPtrId) return;
+      updateStick(e);
+    });
+    const endStick = (e) => {
+      if (e.pointerId !== stickPtrId) return;
+      stickPtrId = null;
+      knob.style.transform = 'translate(-50%, -50%)';
+      this.input.setTouchAim(0, 0);
+    };
+    stick.addEventListener('pointerup', endStick);
+    stick.addEventListener('pointercancel', endStick);
+
+    // Holdable buttons
+    const bindHold = (id, btnName) => {
+      const el = this.$(id);
+      const on = (e) => {
+        e.preventDefault();
+        el.classList.add('active');
+        this.input.setTouchButton(btnName, true);
+      };
+      const off = (e) => {
+        e.preventDefault();
+        el.classList.remove('active');
+        this.input.setTouchButton(btnName, false);
+      };
+      el.addEventListener('pointerdown', on);
+      el.addEventListener('pointerup', off);
+      el.addEventListener('pointercancel', off);
+      el.addEventListener('pointerleave', off);
+    };
+    bindHold('tb-fire', 'shoot');
+    bindHold('tb-boost', 'boost');
+    bindHold('tb-brake', 'brake');
+
+    // Pulse buttons
+    const bindPulse = (id, btnName) => {
+      const el = this.$(id);
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.input.pulseTouchButton(btnName);
+      });
+    };
+    bindPulse('tb-missile', 'missile');
+    bindPulse('tb-lock', 'toggleLock');
+    bindPulse('tb-flare', 'flare');
+    bindPulse('tb-photo', 'photo');
+
+    // Trick buttons
+    this.$('tb-roll-l').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.triggerTrick('roll_left');
+    });
+    this.$('tb-roll-r').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.triggerTrick('roll_right');
+    });
+    this.$('tb-turn180').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.triggerTrick('turn180');
+    });
+    const cobraBtn = this.$('tb-cobra');
+    cobraBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      cobraBtn.classList.add('active');
+      this.input.triggerTrick('cobra');
+      this.input.setTouchButton('cobraHold', true);
+    });
+    const cobraOff = (e) => {
+      e.preventDefault();
+      cobraBtn.classList.remove('active');
+      this.input.setTouchButton('cobraHold', false);
+    };
+    cobraBtn.addEventListener('pointerup', cobraOff);
+    cobraBtn.addEventListener('pointercancel', cobraOff);
+  }
+
+  syncModeUI() {
+    const mode = this.input.mode;
+    document.querySelectorAll('.mode-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === mode);
+    });
+    if (this.elModeLabel) {
+      this.elModeLabel.textContent = `MODUS: ${MODE_LABELS[mode]}`;
+    } else {
+      this.elModeBtn.textContent = `MODUS: ${MODE_LABELS[mode]}`;
+    }
+    if (!this.hud.classList.contains('hidden')) {
+      this.touchUi.classList.toggle('hidden', mode !== 'touch');
+    }
+
+    const kb = (id) => formatKeyCode(this.input.settings.keyBindings[id]);
+    const gp = (id) => formatGamepadButton(this.input.settings.gamepadBindings[id]);
+
+    if (mode === 'mouse') {
+      this.elControlsGrid.innerHTML = `
+        <div class="ctrl-row"><span class="ctrl-key">Maus</span><span class="ctrl-desc">Fadenkreuz & Zielen</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">LMB / ${kb('shoot')}</span><span class="ctrl-desc">Zwillings-Laser</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">RMB / ${kb('missile')}</span><span class="ctrl-desc">Zielsuchrakete</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('toggleLock')} / ${kb('flare')}</span><span class="ctrl-desc">Zielerfassung / Flares</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('boost')} / ${kb('brake')}</span><span class="ctrl-desc">Nachbrenner / Luftbremse</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">2x ${kb('left')}/${kb('right')}/${kb('down')}/${kb('up')}</span><span class="ctrl-desc">Rolle / Cobra / 180°</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('rollL')} / ${kb('rollR')} / ${kb('level')}</span><span class="ctrl-desc">Rolle L/R / Stabilisieren</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('photo')} / ${kb('hideHud')}</span><span class="ctrl-desc">Fotomodus / HUD aus</span></div>
+      `;
+      this.elFooter.innerHTML =
+        `<strong>[Maus]</strong> Zielen &nbsp;<strong>[LMB/${kb('shoot')}]</strong> Laser &nbsp;<strong>[RMB/${kb('missile')}]</strong> Rakete &nbsp;<strong>[${kb('toggleLock')}]</strong> Ziel &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('photo')}]</strong> Foto &nbsp;<strong>[ESC]</strong> Menü`;
+    } else if (mode === 'keyboard') {
+      this.elControlsGrid.innerHTML = `
+        <div class="ctrl-row"><span class="ctrl-key">${kb('up')}${kb('left')}${kb('down')}${kb('right')} / Pfeile</span><span class="ctrl-desc">Fadenkreuz (${kb('up')} = Loop)</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">2x ${kb('left')} / 2x ${kb('right')}</span><span class="ctrl-desc">Ausweichrolle (untreffbar!)</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">2x ${kb('down')} (+ halten)</span><span class="ctrl-desc">Kvochur’s Bell / Dauer-Drift</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">2x ${kb('up')}</span><span class="ctrl-desc">Schnelle 180°-Wende</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('boost')} / ${kb('brake')}</span><span class="ctrl-desc">Nachbrenner / Luftbremse</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('shoot')}</span><span class="ctrl-desc">Zwillings-Laser</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('toggleLock')} / ${kb('missile')} / ${kb('flare')}</span><span class="ctrl-desc">Ziel / Rakete / Flares</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('rollL')} / ${kb('rollR')} / ${kb('level')} / ${kb('photo')}</span><span class="ctrl-desc">Rolle / Stabil. / Foto</span></div>
+      `;
+      this.elFooter.innerHTML =
+        `<strong>[${kb('up')}${kb('left')}${kb('down')}${kb('right')}]</strong> Steuern (2x: Tricks) &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('shoot')}]</strong> Laser &nbsp;<strong>[${kb('toggleLock')}]</strong> Ziel &nbsp;<strong>[${kb('missile')}]</strong> Rakete &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[${kb('photo')}]</strong> Foto`;
+    } else if (mode === 'gamepad') {
+      this.elControlsGrid.innerHTML = `
+        <div class="ctrl-row"><span class="ctrl-key">L-Stick</span><span class="ctrl-desc">Steuern & Fadenkreuz</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">R-Stick</span><span class="ctrl-desc">Rollen / Foto-Kamera</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${gp('shoot')}</span><span class="ctrl-desc">Zwillings-Laser</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${gp('missile')}</span><span class="ctrl-desc">Zielsuchrakete</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${gp('boost')} / ${gp('brake')}</span><span class="ctrl-desc">Nachbrenner / Bremse</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${gp('toggleLock')} / ${gp('flare')}</span><span class="ctrl-desc">Zielerfassung / Flares</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${gp('cobra')} (halten)</span><span class="ctrl-desc">Kvochur’s Bell / Drift</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">D-PAD ← / → / ↑</span><span class="ctrl-desc">Rolle L/R / 180°</span></div>
+      `;
+      this.elFooter.innerHTML =
+        `<strong>[L-Stick]</strong> Steuern &nbsp;<strong>[${gp('shoot')}]</strong> Laser &nbsp;<strong>[${gp('missile')}]</strong> Rakete &nbsp;<strong>[${gp('boost')}/${gp('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${gp('toggleLock')}]</strong> Ziel &nbsp;<strong>[${gp('flare')}]</strong> Flares &nbsp;<strong>[${gp('photo')}]</strong> Foto`;
+    } else {
+      this.elControlsGrid.innerHTML = `
+        <div class="ctrl-row"><span class="ctrl-key">Stick links</span><span class="ctrl-desc">Steuern & Fadenkreuz</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">FEUER</span><span class="ctrl-desc">Zwillings-Laser (halten)</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">ZIEL / RAK</span><span class="ctrl-desc">Lock-On / Zielsuchrakete</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">FLARE</span><span class="ctrl-desc">SAM-Täuschkörper</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">BOOST / BREMS</span><span class="ctrl-desc">Nachbrenner / Luftbremse</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">SETUP</span><span class="ctrl-desc">Größe & Position anpassen</span></div>
+      `;
+      this.elFooter.innerHTML = 'Touch-Modus aktiv — Position & Größe unter SETUP anpassbar.';
+    }
+  }
+
+  showScreen(screen, sim) {
+    this.startScreen.classList.toggle('hidden', screen !== 'start');
+    this.gameOverScreen.classList.toggle('hidden', screen !== 'gameover');
+
+    if (screen === 'start') {
+      this.elStartHigh.textContent = `HIGHSCORE: ${String(sim.highScore).padStart(6, '0')}`;
+      this.hud.classList.add('hidden');
+      this.photoHud.classList.add('hidden');
+      this.touchUi.classList.add('hidden');
+    } else if (screen === 'gameover') {
+      this.elGoScore.textContent = sim.score.toLocaleString('de-DE');
+      this.elGoHigh.textContent = sim.highScore.toLocaleString('de-DE');
+      this.elGoWave.textContent = sim.wave;
+      this.elGoKills.textContent = sim.kills;
+      this.hud.classList.add('hidden');
+      this.photoHud.classList.add('hidden');
+      this.touchUi.classList.add('hidden');
+    } else {
+      this.hud.classList.remove('hidden');
+    }
+  }
+
+  update(sim, renderer) {
+    const p = sim.plane;
+
+    // Photo Mode UI toggle
+    if (sim.photoMode) {
+      this.hud.classList.add('hidden');
+      this.touchUi.classList.add('hidden');
+      this.photoHud.classList.remove('hidden');
+      const yawDeg = ((Math.round((sim.photoYaw * 180) / Math.PI) % 360) + 360) % 360;
+      const pitDeg = Math.round((sim.photoPitch * 180) / Math.PI);
+      this.elPhotoInfo.textContent = `DISTANZ ${sim.photoDist.toFixed(1)}m · ${String(yawDeg).padStart(3, '0')}° / ${pitDeg >= 0 ? '+' : ''}${pitDeg}° · SCORE ${String(sim.score).padStart(6, '0')}`;
+      this.elPhotoTop.classList.toggle('hidden', sim.photoHideHud);
+      this.elPhotoActions.style.opacity = sim.photoHideHud ? '0.28' : '1';
+      return;
+    }
+
+    this.photoHud.classList.add('hidden');
+    this.hud.classList.remove('hidden');
+    this.touchUi.classList.toggle('hidden', this.input.mode !== 'touch');
+
+    // Primary HUD values
+    this.elScore.textContent = String(sim.score).padStart(6, '0');
+    this.elCombo.classList.toggle('hidden', sim.combo <= 1);
+    this.elCombo.textContent = `x${sim.combo}`;
+    this.elHigh.textContent = String(sim.highScore).padStart(6, '0');
+
+    for (let i = 0; i < this.hpPips.length; i++) {
+      const pip = this.hpPips[i];
+      pip.className = 'hp-pip';
+      if (i < p.hp) pip.classList.add(p.hp <= 2 ? 'low' : 'full');
+    }
+
+    for (let i = 0; i < this.mslPips.length; i++) {
+      this.mslPips[i].classList.toggle('ready', i < p.missiles);
+    }
+    this.elMissileCd.textContent = p.missiles < p.maxMissiles
+      ? `${Math.max(1, Math.ceil(PLAYER.MISSILE_RECHARGE_TIME - p.missileRecharge))}s`
+      : 'MAX';
+
+    this.elLock.textContent = p.lockEnabled ? 'AN' : 'AUS';
+    this.elLock.className = `hud-value ${p.lockEnabled ? 'emerald' : ''}`;
+
+    if (p.flareCd <= 0) {
+      this.elFlares.textContent = 'BEREIT';
+      this.elFlares.className = 'hud-value emerald';
+    } else {
+      this.elFlares.textContent = `${p.flareCd.toFixed(1)}s`;
+      this.elFlares.className = 'hud-value amber';
+    }
+
+    this.elAlt.textContent = `${Math.floor(p.pos[1])}m`;
+    const kmh = Math.floor(p.speed * 10);
+    this.elSpd.textContent = `${kmh}`;
+    this.elSpd.className = `hud-value ${p.speed < 18 ? 'coral' : p.speed > 65 ? 'cyan' : p.speed < 32 ? 'amber' : ''}`;
+    this.elWave.textContent = sim.wave;
+
+    // Status tags
+    const tags = [];
+    if (p.up[1] < -0.2) tags.push('<span class="status-tag amber">[RÜCKENFLUG]</span>');
+    if (p.dodgeInvuln > 0) tags.push('<span class="status-tag cyan">[UNTREFFBAR]</span>');
+    if (p.speed < 18.0) tags.push('<span class="status-tag coral">[STALL!]</span>');
+    else if (p.speed > 65.0) tags.push('<span class="status-tag cyan">[BOOST]</span>');
+    else if (p.speed < 32.0) tags.push('<span class="status-tag amber">[LANGSAM]</span>');
+    this.elTags.innerHTML = tags.join('');
+
+    // Boss HP bar
+    if (sim.boss && sim.boss.alive) {
+      this.elBossWrap.classList.remove('hidden');
+      this.elBossName.textContent = sim.boss.name;
+      this.elBossHpText.textContent = `${sim.boss.hp}/${sim.boss.maxHp}`;
+      this.elBossFill.style.width = `${Math.max(0, (sim.boss.hp / sim.boss.maxHp) * 100)}%`;
+    } else {
+      this.elBossWrap.classList.add('hidden');
+    }
+
+    // Incoming SAM warning
+    const activeSams = sim.enemySams.filter((s) => s.alive && !s.distracted);
+    if (activeSams.length > 0) {
+      const minD = Math.min(...activeSams.map((s) => vLen(vSub(s.pos, p.pos))));
+      const blink = Math.floor(sim.timeElapsed * 8) % 2 === 0;
+      this.elSamAlert.classList.remove('hidden');
+      this.elSamAlert.classList.toggle('alt', !blink);
+      this.elSamAlert.textContent = `!!! RAKETEN-ANFLUG (${Math.round(minD)}m) — [G] FLARES !!!`;
+    } else {
+      this.elSamAlert.classList.add('hidden');
+    }
+
+    // Cobra Stall warning
+    this.elStallAlert.classList.toggle('hidden', !(p.trick === 'cobra' && p.speed < 18.0));
+
+    // Flash message
+    if (sim.flashTimer > 0 && sim.flashMsg) {
+      this.elFlashMsg.classList.remove('hidden');
+      this.elFlashMsg.textContent = sim.flashMsg;
+    } else {
+      this.elFlashMsg.classList.add('hidden');
+    }
+
+    // Virtual Crosshair Reticle
+    if (p.trick === null) {
+      this.elReticle.classList.remove('hidden');
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const sx = vw * 0.5 + p.retX * (vw * PLAYER.RETICLE_SPAN_X);
+      const sy = vh * 0.5 - p.retY * (vh * PLAYER.RETICLE_SPAN_Y);
+      this.elReticle.style.left = `${sx}px`;
+      this.elReticle.style.top = `${sy}px`;
+      this.elReticle.classList.toggle('lock-on', p.lockEnabled && !p.lockedTargetId);
+      this.elReticle.classList.toggle('locked', Boolean(p.lockEnabled && p.lockedTargetId));
+    } else {
+      this.elReticle.classList.add('hidden');
+    }
+
+    // 3D-to-2D Lock Marker
+    const tgt = p.lockEnabled ? sim.getTargetById(p.lockedTargetId) : null;
+    if (tgt) {
+      const proj = renderer.projectSimPoint(tgt.pos);
+      if (proj && proj.inView) {
+        this.elLockMarker.classList.remove('hidden');
+        this.elLockMarker.style.left = `${proj.x}px`;
+        this.elLockMarker.style.top = `${proj.y}px`;
+        const acquired = p.lockTimer >= PLAYER.LOCK_TIME;
+        const dist = Math.round(vLen(vSub(tgt.pos, p.pos)));
+        this.elLockFrame.classList.toggle('acquired', acquired);
+        this.elLockTag.classList.toggle('hidden', !acquired);
+        this.elLockDist.textContent = `${dist}m`;
+      } else {
+        this.elLockMarker.classList.add('hidden');
+      }
+    } else {
+      this.elLockMarker.classList.add('hidden');
+    }
+
+    // Live scrolling Compass
+    const hdg = ((Math.round((Math.atan2(p.fwd[0], p.fwd[2]) * 180) / Math.PI) % 360) + 360) % 360;
+    const card = CARDINALS[Math.floor(((hdg + 22.5) % 360) / 45)];
+    let tape = '';
+    for (let i = -6; i <= 6; i++) {
+      const a = (hdg + i * 10 + 360) % 360;
+      if (a < 5 || a >= 355) tape += 'N';
+      else if (a >= 85 && a <= 95) tape += 'O';
+      else if (a >= 175 && a <= 185) tape += 'S';
+      else if (a >= 265 && a <= 275) tape += 'W';
+      else if (a % 30 < 10) tape += '·';
+      else tape += ' ';
+    }
+    this.elCompassTape.textContent = tape;
+    this.elCompassHdg.textContent = `${String(hdg).padStart(3, '0')}° ${card}`;
+
+    // 360° Radar Canvas
+    this.drawRadar(sim);
+  }
+
+  drawRadar(sim) {
+    const ctx = this.radarCtx;
+    const w = this.radarCanvas.width;
+    const h = this.radarCanvas.height;
+    const cx = w / 2;
+    const cy = h / 2;
+    const maxR = cx - 4;
+    const range = 220.0;
+    const p = sim.plane;
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Phosphor emerald circular rings, degree ticks & crosshairs
+    ctx.strokeStyle = 'rgba(46, 229, 157, 0.42)';
+    ctx.lineWidth = 1.2;
+    for (const f of [0.33, 0.66, 1.0]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, maxR * f, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx, 4);
+    ctx.lineTo(cx, h - 4);
+    ctx.moveTo(4, cy);
+    ctx.lineTo(w - 4, cy);
+    ctx.stroke();
+
+    // Rim tick marks every 30°
+    for (let deg = 0; deg < 360; deg += 30) {
+      const a = (deg * Math.PI) / 180;
+      const rIn = deg % 90 === 0 ? maxR - 9 : maxR - 5;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn);
+      ctx.lineTo(cx + Math.cos(a) * maxR, cy + Math.sin(a) * maxR);
+      ctx.strokeStyle = deg % 90 === 0 ? 'rgba(94, 245, 179, 0.92)' : 'rgba(46, 229, 157, 0.55)';
+      ctx.stroke();
+    }
+
+    // Sweeping radar cone + bright leading phosphor beam
+    const sweep = (sim.timeElapsed * 2.1) % (Math.PI * 2);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, maxR, sweep - 0.62, sweep);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(46, 229, 157, 0.28)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(sweep) * maxR, cy + Math.sin(sweep) * maxR);
+    ctx.strokeStyle = 'rgba(167, 243, 208, 0.95)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    const plot = (worldPos, color, size, shape = 'dot') => {
+      const rel = vSub(worldPos, p.pos);
+      let lx = (vDot(rel, p.right) / range) * maxR;
+      let lz = (vDot(rel, p.fwd) / range) * maxR;
+      const d = Math.hypot(lx, lz);
+      if (d > maxR - 4) {
+        lx = (lx / d) * (maxR - 4);
+        lz = (lz / d) * (maxR - 4);
+      }
+      const rx = cx + lx;
+      const ry = cy - lz;
+      ctx.fillStyle = color;
+      if (shape === 'tri') {
+        ctx.beginPath();
+        ctx.moveTo(rx, ry - size);
+        ctx.lineTo(rx - size, ry + size);
+        ctx.lineTo(rx + size, ry + size);
+        ctx.closePath();
+        ctx.fill();
+      } else if (shape === 'diamond') {
+        ctx.beginPath();
+        ctx.moveTo(rx, ry - size);
+        ctx.lineTo(rx + size, ry);
+        ctx.lineTo(rx, ry + size);
+        ctx.lineTo(rx - size, ry);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(rx, ry, size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+
+    for (const e of sim.enemies) {
+      if (e.kind === 'sam') plot(e.pos, '#fb923c', 4, 'tri');
+      else if (e.kind === 'boat' || e.kind === 'bunker') plot(e.pos, '#fbbf24', 3.5, 'dot');
+      else plot(e.pos, e.kind === 'ace' ? '#f472b6' : '#ff5c5c', 3.2, 'dot');
+    }
+
+    if (sim.boss && sim.boss.alive) {
+      plot(sim.boss.pos, '#fde047', 6.0, 'diamond');
+    }
+
+    // Player chevron in center
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 5);
+    ctx.lineTo(cx - 4, cy + 4);
+    ctx.lineTo(cx + 4, cy + 4);
+    ctx.closePath();
+    ctx.fill();
+  }
+}

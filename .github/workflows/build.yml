@@ -1,0 +1,33 @@
+name: Build HyperFlightWEB Desktop Apps
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - name: Package Linux AppImage (Steam Deck)
+        if: runner.os == 'Linux'
+        run: npm run dist:linux
+      - name: Package Windows Installer & Portable EXE
+        if: runner.os == 'Windows'
+        run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HyperFlightWEB-${{ matrix.os }}
+          path: |
+            release/*.AppImage
+            release/*.exe
