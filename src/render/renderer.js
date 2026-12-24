@@ -75,13 +75,24 @@ export class GameRenderer {
     this.samMeshes = new Map();
     this.flareMeshes = new Map();
 
-    // Shared projectile geometries & materials
-    this.playerLaserGeo = new THREE.CylinderGeometry(0.16, 0.16, 3.8, 4);
-    this.playerLaserGeo.rotateX(Math.PI / 2);
-    this.playerLaserMat = new THREE.MeshBasicMaterial({ color: 0x52ff9b });
+    // Shared projectile geometries & materials (5 distinct silhouettes!)
+    this.bulletGeo = new THREE.ConeGeometry(0.14, 1.85, 6);
+    this.bulletGeo.rotateX(Math.PI / 2);
+    this.bulletMat = new THREE.MeshBasicMaterial({ color: 0xffe066, fog: false });
 
-    this.enemyBoltGeo = new THREE.OctahedronGeometry(0.55, 0);
-    this.enemyBoltMat = new THREE.MeshBasicMaterial({ color: 0xff5a5a });
+    this.enemyPlaneGeo = new THREE.CylinderGeometry(0.12, 0.16, 2.35, 5);
+    this.enemyPlaneGeo.rotateX(Math.PI / 2);
+    this.enemyPlaneMat = new THREE.MeshBasicMaterial({ color: 0xff4d2e, fog: false });
+
+    this.enemyShipGeo = new THREE.OctahedronGeometry(0.62, 0);
+    this.enemyShipMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
+
+    this.bossGoliathGeo = new THREE.IcosahedronGeometry(0.92, 0);
+    this.bossGoliathMat = new THREE.MeshBasicMaterial({ color: 0xff2bd6, fog: false });
+
+    this.bossTitanGeo = new THREE.CylinderGeometry(0.45, 0.65, 2.6, 6);
+    this.bossTitanGeo.rotateX(Math.PI / 2);
+    this.bossTitanMat = new THREE.MeshBasicMaterial({ color: 0xff7711, fog: false });
 
     this.flareGeo = new THREE.OctahedronGeometry(0.52, 0);
     this.flareMat = new THREE.MeshBasicMaterial({ color: 0xfff3a1 });
@@ -147,7 +158,8 @@ export class GameRenderer {
   }
 
   updateAfterburners(jetMesh, speed, isBoost, time) {
-    const { afterburners, machDisks } = jetMesh.userData;
+    const { afterburners, machDisks } = jetMesh.userData || {};
+    if (!afterburners) return;
     const flicker = 0.88 + Math.sin(time * 42.0) * 0.12 + (Math.random() - 0.5) * 0.08;
     const lenScale = isBoost ? 2.15 * flicker : (0.55 + Math.max(0, speed - 18) / 80.0) * flicker;
 
@@ -172,18 +184,35 @@ export class GameRenderer {
     applySimBasis(this.playerMesh, p.right, p.up, p.fwd);
     this.playerMesh.visible = !(p.invuln > 0 && Math.floor(sim.timeElapsed * 14) % 2 === 0 && !sim.photoMode);
     this.updateAfterburners(this.playerMesh, p.speed, p.speed > 65.0 || p.boosting, sim.timeElapsed);
+    if (this.playerMesh.userData.muzzleFlashes) {
+      const showMf = (p.muzzleFlashTimer || 0) > 0;
+      for (let i = 0; i < this.playerMesh.userData.muzzleFlashes.length; i++) {
+        const mf = this.playerMesh.userData.muzzleFlashes[i];
+        mf.visible = showMf;
+        if (showMf) {
+          const s = 0.78 + Math.random() * 0.58;
+          mf.scale.set(s, s, 0.8 + Math.random() * 0.75);
+          mf.rotation.z = Math.random() * Math.PI * 2;
+        }
+      }
+    }
 
     // Enemies
     const activeEnemies = new Set();
     for (const e of sim.enemies) {
       activeEnemies.add(e.id);
       let m = this.enemyMeshes.get(e.id);
+      if (m && m.userData.enemyKind !== e.kind) {
+        this.scene.remove(m);
+        m = null;
+      }
       if (!m) {
         if (e.kind === 'fighter') m = createJetModel('fighter');
         else if (e.kind === 'ace') m = createJetModel('ace');
         else if (e.kind === 'boat') m = createBoatModel();
         else if (e.kind === 'sam') m = createSAMModel();
         else m = createBunkerModel();
+        m.userData.enemyKind = e.kind;
         this.enemyMeshes.set(e.id, m);
         this.scene.add(m);
       }
@@ -242,6 +271,29 @@ export class GameRenderer {
           r.rotation.z = sim.timeElapsed * 14.0;
         }
       }
+      // Articulated turret tracking, barrel recoil & muzzle flash!
+      if (this.bossMesh.userData.turrets && b.turrets) {
+        for (let i = 0; i < b.turrets.length; i++) {
+          const ts = b.turrets[i];
+          const tm = this.bossMesh.userData.turrets[i];
+          if (!tm) continue;
+          tm.yawPivot.rotation.y = -ts.yaw;
+          tm.pitchPivot.rotation.x = ts.pitch;
+          const recShift = (ts.recoil || 0) * (b.kind === 'battleship' ? 1.45 : 0.9);
+          for (const bar of tm.barrels) {
+            bar.position.z = tm.baseBarZ + recShift;
+          }
+          if (tm.muzzleFlash) {
+            const on = (ts.flash || 0) > 0;
+            tm.muzzleFlash.visible = on;
+            if (on) {
+              const s = 0.8 + Math.random() * 0.6;
+              tm.muzzleFlash.scale.set(s, s, 0.9 + Math.random() * 0.6);
+              tm.muzzleFlash.material.opacity = Math.min(1, ts.flash * 9);
+            }
+          }
+        }
+      }
       const bFlash = b.hitFlash > 0;
       this.bossMesh.traverse((child) => {
         if (child.isMesh && child.material && 'emissive' in child.material) {
@@ -260,26 +312,41 @@ export class GameRenderer {
       this.bossId = null;
     }
 
-    // Projectiles
+    // Projectiles (5 distinct designs: bullets, enemy plane tracers, ship flak, Goliath plasma, Titan artillery)
     const activePr = new Set();
     for (const pr of sim.projectiles) {
       activePr.add(pr.id);
       let m = this.projMeshes.get(pr.id);
       if (!m) {
-        m = pr.owner === 'player'
-          ? new THREE.Mesh(this.playerLaserGeo, this.playerLaserMat)
-          : new THREE.Mesh(this.enemyBoltGeo, this.enemyBoltMat);
+        const style = pr.style || (pr.owner === 'player' ? 'player_bullet' : 'enemy_plane');
+        if (style === 'player_bullet') {
+          m = new THREE.Mesh(this.bulletGeo, this.bulletMat);
+        } else if (style === 'enemy_ship') {
+          m = new THREE.Mesh(this.enemyShipGeo, this.enemyShipMat);
+        } else if (style === 'boss_goliath') {
+          m = new THREE.Mesh(this.bossGoliathGeo, this.bossGoliathMat);
+        } else if (style === 'boss_titan') {
+          m = new THREE.Mesh(this.bossTitanGeo, this.bossTitanMat);
+        } else {
+          m = new THREE.Mesh(this.enemyPlaneGeo, this.enemyPlaneMat);
+        }
+        m.userData.style = style;
         this.projMeshes.set(pr.id, m);
         this.scene.add(m);
       }
       simToThreeVec3(pr.pos, m.position);
-      if (pr.owner === 'player') {
+      const st = m.userData.style;
+      if (st === 'player_bullet' || st === 'enemy_plane' || st === 'boss_titan') {
         this._tmpVec2.set(
           pr.pos[0] + pr.vel[0],
           pr.pos[1] + pr.vel[1],
           -(pr.pos[2] + pr.vel[2]),
         );
         m.lookAt(this._tmpVec2);
+      } else if (st === 'boss_goliath') {
+        const pulse = 0.85 + Math.sin(sim.timeElapsed * 28 + pr.id) * 0.25;
+        m.scale.setScalar(pulse);
+        m.rotation.set(sim.timeElapsed * 7, sim.timeElapsed * 9, 0);
       } else {
         m.rotation.set(sim.timeElapsed * 8, sim.timeElapsed * 6, 0);
       }
@@ -359,6 +426,18 @@ export class GameRenderer {
       this.scene.remove(m);
     }
     this.remotePlayerMeshes.clear();
+  }
+
+  clearDynamicEntities() {
+    for (const map of [this.enemyMeshes, this.projMeshes, this.missileMeshes, this.samMeshes, this.flareMeshes]) {
+      for (const m of map.values()) this.scene.remove(m);
+      map.clear();
+    }
+    if (this.bossMesh) {
+      this.scene.remove(this.bossMesh);
+      this.bossMesh = null;
+      this.bossId = null;
+    }
   }
 
   renderVS(state, myId, clouds) {

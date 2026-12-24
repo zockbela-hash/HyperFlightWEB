@@ -69,6 +69,10 @@ export const DEFAULT_TOUCH_LAYOUT = {
 
 export function createDefaultSettings() {
   return {
+    flightControlStyle: 'classic', // 'classic' | 'chase' (War Thunder Arcade)
+    masterVolume: 0.7,
+    muted: false,
+    playCarrierIntro: true,
     mouseSensitivity: 1.0,
     keyboardSensitivity: 1.0,
     keyboardInvertY: false,

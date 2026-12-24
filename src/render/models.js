@@ -494,8 +494,43 @@ export function createJetModel(variant = 'player') {
     afterburners.push({ outer, outerMat, inner, innerMat });
   }
 
+  // Twin Autocannon Muzzle Flashes (additive faceted cones + white-hot core)
+  const muzzleFlashes = [];
+  for (const side of [-1.45, 1.45]) {
+    const mf = new THREE.Group();
+    mf.position.set(side, -0.05, -2.05);
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(0.45, 1.65, 6),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe478,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    cone.rotation.x = -Math.PI / 2;
+    cone.position.z = -0.8;
+    const star = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.52, 0),
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    mf.add(cone, star);
+    mf.visible = false;
+    g.add(mf);
+    muzzleFlashes.push(mf);
+  }
+
   g.scale.setScalar(scale);
-  g.userData = { afterburners, machDisks, bodyMeshes: [fwdFuse, midFuse, spine], originalMat: mat };
+  g.userData = { afterburners, machDisks, muzzleFlashes, bodyMeshes: [fwdFuse, midFuse, spine], originalMat: mat };
   return g;
 }
 
@@ -799,7 +834,7 @@ export function createZeppelinBossModel() {
   addSubtleTriEdges(finV, 0.18, 0xffffff);
   g.add(finH, finV);
 
-  // Armored command gondola underneath with glowing windows & chin turret
+  // Armored command gondola underneath with glowing windows
   const gondola = new THREE.Mesh(facetize(new THREE.BoxGeometry(4.6, 3.4, 14.0), 0x334155, 0.06, 40), darkMat);
   gondola.position.set(0, -10.8, -3.5);
   addSubtleTriEdges(gondola, 0.25, 0xfbbf24);
@@ -812,11 +847,48 @@ export function createZeppelinBossModel() {
   win.position.set(0, -10.4, -5.0);
   g.add(win);
 
-  g.userData = { hitMeshes: [hull, gondola], rotors };
+  // 3 Articulated Under-Hull Flak Turrets matching sim offsets (-10.5, -2.0, 7.5 -> mirrored Z)
+  const turretDefs = [
+    { zOff: -10.5, yOff: -9.8 },
+    { zOff: -2.0, yOff: -12.6 },
+    { zOff: 7.5, yOff: -9.8 },
+  ];
+  const turrets = [];
+  for (let i = 0; i < turretDefs.length; i++) {
+    const td = turretDefs[i];
+    const yawPivot = new THREE.Group();
+    yawPivot.position.set(0, td.yOff, -td.zOff);
+    const housing = new THREE.Mesh(facetize(new THREE.CylinderGeometry(1.5, 1.9, 1.6, 6), 0x334155, 0.05, 50 + i), darkMat);
+    yawPivot.add(housing);
+
+    const pitchPivot = new THREE.Group();
+    pitchPivot.position.set(0, -0.35, 0);
+    const barrels = [];
+    for (const bx of [-0.55, 0.55]) {
+      const bar = new THREE.Mesh(facetize(new THREE.CylinderGeometry(0.18, 0.24, 4.4, 6), 0xfbbf24, 0.04, 55 + i), mat);
+      bar.rotation.x = Math.PI / 2;
+      bar.position.set(bx, 0, -2.1);
+      pitchPivot.add(bar);
+      barrels.push(bar);
+    }
+    const muzzleFlash = new THREE.Mesh(
+      new THREE.ConeGeometry(1.1, 3.0, 6),
+      new THREE.MeshBasicMaterial({ color: 0xff66cc, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    muzzleFlash.rotation.x = -Math.PI / 2;
+    muzzleFlash.position.set(0, 0, -4.8);
+    pitchPivot.add(muzzleFlash);
+
+    yawPivot.add(pitchPivot);
+    g.add(yawPivot);
+    turrets.push({ yawPivot, pitchPivot, barrels, baseBarZ: -2.1, muzzleFlash });
+  }
+
+  g.userData = { hitMeshes: [hull, gondola], rotors, turrets };
   return g;
 }
 
-/** Boss 2: Battleship "TITAN" — pagoda bridge, twin armored funnels, helipad, 4 twin turrets & radar mast. */
+/** Boss 2: Battleship "TITAN" — pagoda bridge, twin armored funnels, helipad, 4 articulated twin turrets & radar mast. */
 export function createBattleshipBossModel() {
   const g = new THREE.Group();
   const mat = createFacetMaterial({ roughness: 0.54, metalness: 0.34 });
@@ -880,18 +952,37 @@ export function createBattleshipBossModel() {
   crossbar.position.set(0, 22.8, -1.0);
   g.add(mast, crossbar);
 
-  // 4 Heavy Twin Turrets matching exact firing offsets (-24, -13, 13, 24)
-  for (const tz of [-24.0, -13.0, 13.0, 24.0]) {
-    const turBase = new THREE.Mesh(facetize(new THREE.BoxGeometry(5.6, 2.5, 5.8), 0x334155, 0.05, 12 + tz), darkMat);
-    turBase.position.set(0, 7.2, tz);
+  // 4 Articulated Heavy Twin Turrets matching exact sim offsets (24, 13, -13, -24 -> mirrored Z)
+  const turrets = [];
+  for (const zOff of [24.0, 13.0, -13.0, -24.0]) {
+    const yawPivot = new THREE.Group();
+    yawPivot.position.set(0, 7.6, -zOff);
+
+    const turBase = new THREE.Mesh(facetize(new THREE.BoxGeometry(5.6, 2.5, 5.8), 0x334155, 0.05, 12 + zOff), darkMat);
     addSubtleTriEdges(turBase, 0.2, 0xfbbf24);
-    g.add(turBase);
+    yawPivot.add(turBase);
+
+    const pitchPivot = new THREE.Group();
+    pitchPivot.position.set(0, 0.55, -1.6);
+    const barrels = [];
     for (const bx of [-1.05, 1.05]) {
-      const barrel = new THREE.Mesh(facetize(new THREE.CylinderGeometry(0.28, 0.36, 6.4, 6), 0xfbbf24, 0.04, 15), mat);
-      barrel.rotation.x = Math.PI * 0.44;
-      barrel.position.set(bx, 8.1, tz + (tz < 0 ? -3.1 : 3.1));
-      g.add(barrel);
+      const barrel = new THREE.Mesh(facetize(new THREE.CylinderGeometry(0.28, 0.36, 6.8, 6), 0xfbbf24, 0.04, 15), mat);
+      barrel.rotation.x = Math.PI / 2;
+      barrel.position.set(bx, 0, -3.2);
+      pitchPivot.add(barrel);
+      barrels.push(barrel);
     }
+    const muzzleFlash = new THREE.Mesh(
+      new THREE.ConeGeometry(1.7, 4.4, 7),
+      new THREE.MeshBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    muzzleFlash.rotation.x = -Math.PI / 2;
+    muzzleFlash.position.set(0, 0, -7.2);
+    pitchPivot.add(muzzleFlash);
+
+    yawPivot.add(pitchPivot);
+    g.add(yawPivot);
+    turrets.push({ yawPivot, pitchPivot, barrels, baseBarZ: -3.2, muzzleFlash });
   }
 
   // Side AA gun sponsons
@@ -914,7 +1005,7 @@ export function createBattleshipBossModel() {
   wake.position.set(0, 0.4, 49.0);
   g.add(wake);
 
-  g.userData = { hitMeshes: [upper, t1, t2, t3], mastBar: crossbar };
+  g.userData = { hitMeshes: [upper, t1, t2, t3], mastBar: crossbar, turrets };
   return g;
 }
 

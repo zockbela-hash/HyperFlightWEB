@@ -54,6 +54,42 @@ export class ControlSettingsUI {
       if (this.onSettingsApplied) this.onSettingsApplied();
     });
 
+    // Global preferences bar (visible across all tabs!)
+    const volEl = this.$('st-master-vol');
+    const volOut = this.$('st-master-vol-val');
+    if (volEl && volOut) {
+      volEl.addEventListener('input', () => {
+        const v = Number(volEl.value);
+        this.input.settings.masterVolume = v;
+        volOut.textContent = `${Math.round(v * 100)}%`;
+        this.input.applySettings(this.input.settings);
+        if (this.onSettingsApplied) this.onSettingsApplied();
+      });
+    }
+    const muteEl = this.$('st-muted');
+    if (muteEl) {
+      muteEl.addEventListener('change', () => {
+        this.input.settings.muted = muteEl.checked;
+        this.input.applySettings(this.input.settings);
+        if (this.onSettingsApplied) this.onSettingsApplied();
+      });
+    }
+    const styleEl = this.$('st-flight-style');
+    if (styleEl) {
+      styleEl.addEventListener('change', () => {
+        this.input.settings.flightControlStyle = styleEl.value === 'chase' ? 'chase' : 'classic';
+        this.input.applySettings(this.input.settings);
+        if (this.onSettingsApplied) this.onSettingsApplied();
+      });
+    }
+    const introEl = this.$('st-carrier-intro');
+    if (introEl) {
+      introEl.addEventListener('change', () => {
+        this.input.settings.playCarrierIntro = introEl.checked;
+        this.input.applySettings(this.input.settings);
+      });
+    }
+
     // Tab switches
     document.querySelectorAll('.st-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -228,6 +264,15 @@ export class ControlSettingsUI {
 
   syncSlidersFromSettings() {
     const s = this.input.settings;
+    const mv = this.$('st-master-vol');
+    if (mv) {
+      mv.value = s.masterVolume ?? 0.7;
+      this.$('st-master-vol-val').textContent = `${Math.round((s.masterVolume ?? 0.7) * 100)}%`;
+    }
+    if (this.$('st-muted')) this.$('st-muted').checked = Boolean(s.muted);
+    if (this.$('st-flight-style')) this.$('st-flight-style').value = s.flightControlStyle === 'chase' ? 'chase' : 'classic';
+    if (this.$('st-carrier-intro')) this.$('st-carrier-intro').checked = s.playCarrierIntro !== false;
+
     this.$('st-mouse-sens').value = s.mouseSensitivity;
     this.$('st-mouse-sens-val').textContent = `${s.mouseSensitivity.toFixed(2)}×`;
     this.$('st-kb-sens').value = s.keyboardSensitivity;

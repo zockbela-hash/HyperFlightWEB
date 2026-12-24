@@ -1883,3 +1883,170 @@ input[type="checkbox"].gp-focus {
 .gp-nav-hint b {
   color: #fff;
 }
+
+/* =====================================================================
+   v1.0.3: Chase Cursor (War Thunder Arcade), Pause Menu, Carrier Intro,
+   Global Audio/Fullscreen/Control-Style Bar & Version Badge
+   ===================================================================== */
+.version-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #bae6fd;
+  background: rgba(14, 165, 233, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  padding: 2px 8px;
+  letter-spacing: 0.06em;
+  transform: skewX(-10deg);
+}
+
+.global-prefs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  background: rgba(3, 12, 22, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #e2e8f0;
+}
+.global-prefs-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.global-prefs-bar input[type="range"] {
+  width: 96px;
+}
+.global-prefs-bar select {
+  background: #0f172a;
+  color: #e0f2fe;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  padding: 3px 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.style-toggle-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #93c5fd;
+}
+.style-pill {
+  padding: 4px 12px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transform: skewX(-12deg);
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.style-pill.active {
+  background: linear-gradient(180deg, #0ea5e9 0%, #0369a1 100%);
+  border-color: #bae6fd;
+  color: #fff;
+  box-shadow: 0 0 12px rgba(14, 165, 233, 0.45);
+}
+
+/* War Thunder Arcade Chase Target Circle */
+#chase-cursor {
+  position: fixed;
+  width: 44px;
+  height: 44px;
+  margin-left: -22px;
+  margin-top: -22px;
+  pointer-events: none;
+  z-index: 14;
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 12px rgba(56, 189, 248, 0.65);
+  transition: border-color 0.12s;
+}
+#chase-cursor::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  margin-top: -2px;
+  background: #ffffff;
+  border-radius: 50%;
+}
+#chase-cursor.locked {
+  border-color: #ef4444;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.8);
+}
+
+/* Carrier Intro Overlay */
+#carrier-intro-hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px 26px;
+}
+#carrier-intro-hud.hidden {
+  display: none !important;
+}
+.carrier-banner {
+  align-self: flex-start;
+  padding: 8px 16px;
+  background: rgba(5, 14, 24, 0.72);
+  border-left: 4px solid #38bdf8;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: #e0f2fe;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transform: skewX(-10deg);
+}
+.carrier-banner strong {
+  display: block;
+  font-size: 11px;
+  color: #ffae19;
+  margin-bottom: 2px;
+}
+.carrier-skip-btn {
+  align-self: flex-end;
+  pointer-events: auto;
+}
+
+/* Pause Screen */
+.pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+.pause-actions .cp-key,
+.pause-actions .btn-launch {
+  width: 100%;
+  justify-content: center;
+  padding: 13px 20px;
+}
+
+/* Small top-right quick menu button in HUD */
+.hud-quick-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

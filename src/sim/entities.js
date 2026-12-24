@@ -20,6 +20,9 @@ export function createPlane(id = 1) {
 
     retX: 0.0,
     retY: 0.0,
+    chaseX: 0.0,
+    chaseY: 0.0,
+    controlStyle: 'classic',
 
     speed: PLAYER.SPEED_CRUISE,
     sinkVel: 0.0,
@@ -37,6 +40,8 @@ export function createPlane(id = 1) {
 
     flareCd: 0.0,
     shootCd: 0.0,
+    muzzleFlashTimer: 0.0,
+    muzzleSide: 0, // alternates 0 (left) / 1 (right)
     invuln: 0.0,
     dodgeInvuln: 0.0,
 
@@ -54,6 +59,7 @@ export function createPlane(id = 1) {
     trickBaseUp: [0.0, 1.0, 0.0],
     driftVec: [0.0, 0.0, 1.0],
     cobraAngle: 0.0,
+    cobraRoll: 0.0,
     cobraRecovering: false,
   };
 }
@@ -79,6 +85,12 @@ export function createEnemy(kind, pos) {
     halfLen: 0,
     halfW: 0,
     height: 0,
+    // Randomized evasion AI for fighters & aces
+    aiState: 'approach', // 'approach' | 'evade' | 'reposition'
+    evadeDist: kind === 'ace' ? 38 + Math.random() * 44 : 26 + Math.random() * 42,
+    evadeTimer: 0.0,
+    evadeCooldown: 0.0,
+    evadeDir: [1.0, 0.35, 0.0],
   };
 
   if (kind === 'fighter') {
@@ -109,6 +121,17 @@ export function createEnemy(kind, pos) {
 
 export function createZeppelinBoss(pos, level = 1) {
   const maxHp = BOSSES.ZEPPELIN.baseHp + (level - 1) * BOSSES.ZEPPELIN.hpPerLevel;
+  // 3 articulated flak turrets mounted beneath hull/gondola (local sim Z offsets)
+  const turrets = [-10.5, -2.0, 7.5].map((zOff, i) => ({
+    id: i,
+    zOff,
+    yOff: i === 1 ? -12.6 : -9.8,
+    yaw: 0.0,
+    pitch: -0.25,
+    recoil: 0.0,
+    flash: 0.0,
+    cd: 0.45 + i * 0.42,
+  }));
   return {
     id: nextId(),
     kind: 'zeppelin',
@@ -129,11 +152,23 @@ export function createZeppelinBoss(pos, level = 1) {
     age: 0.0,
     alive: true,
     hitFlash: 0.0,
+    turrets,
   };
 }
 
 export function createBattleshipBoss(pos, level = 1) {
   const maxHp = BOSSES.BATTLESHIP.baseHp + (level - 1) * BOSSES.BATTLESHIP.hpPerLevel;
+  // 4 articulated twin naval turrets matching exact deck positions (local sim Z = -24,-13,13,24 mirrored in render)
+  const turrets = [24.0, 13.0, -13.0, -24.0].map((zOff, i) => ({
+    id: i,
+    zOff,
+    yOff: 7.6,
+    yaw: zOff > 0 ? 0.0 : Math.PI,
+    pitch: 0.22,
+    recoil: 0.0,
+    flash: 0.0,
+    cd: 0.35 + i * 0.38,
+  }));
   return {
     id: nextId(),
     kind: 'battleship',
@@ -155,13 +190,15 @@ export function createBattleshipBoss(pos, level = 1) {
     age: 0.0,
     alive: true,
     hitFlash: 0.0,
+    turrets,
   };
 }
 
-export function createProjectile(owner, pos, vel, life = 3.0) {
+export function createProjectile(owner, pos, vel, life = 3.0, style = null) {
   return {
     id: nextId(),
     owner,
+    style: style || (owner === 'player' ? 'player_bullet' : 'enemy_plane'),
     pos: [pos[0], pos[1], pos[2]],
     prevPos: [pos[0], pos[1], pos[2]],
     vel: [vel[0], vel[1], vel[2]],

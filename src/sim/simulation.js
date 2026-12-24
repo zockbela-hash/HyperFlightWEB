@@ -282,6 +282,7 @@ export class GameSimulation {
       p.trickCd = TRICKS.COBRA_CD;
       p.driftVec = [...p.fwd];
       p.cobraAngle = 0.0;
+      p.cobraRoll = 0.0;
       p.cobraRecovering = false;
       p.sinkVel = 0.0;
       p.dodgeInvuln = TRICKS.COBRA_DODGE_INVULN;
@@ -292,7 +293,7 @@ export class GameSimulation {
       p.dodgeInvuln = TRICKS.TURN180_DODGE_INVULN;
       this.showMsg('180°-SCHNELLWENDE!', 0.9);
     }
-    this.events.emit('trick_start', { kind });
+    this.events.emit('trick', { kind });
   }
 
   // -----------------------------------------------------
@@ -519,12 +520,34 @@ export class GameSimulation {
       }
     }
 
+    p.controlStyle = inp.flightControlStyle === 'chase' ? 'chase' : 'classic';
+
     if (p.trick === null) {
-      if (inp.useDirectAim) {
-        // Mouse / Touch mode: direct reticle target with gentle smoothing
+      if (p.controlStyle === 'chase') {
+        // War Thunder Arcade "Verfolgend": player moves target circle on screen; jet chases it!
+        if (inp.useDirectAim) {
+          const aimBlend = 1.0 - Math.exp(-18.0 * dt);
+          p.chaseX += (clamp(inp.aimX, -0.95, 0.95) - p.chaseX) * aimBlend;
+          p.chaseY += (clamp(inp.aimY, -0.88, 0.88) - p.chaseY) * aimBlend;
+        } else {
+          // Pure keyboard: integrate target circle position and hold it there (no snap-back)
+          const inX = (inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0);
+          const rawY = (inp.up ? 1.0 : 0.0) - (inp.down ? 1.0 : 0.0);
+          const inY = inp.kbInvertY ? -rawY : rawY;
+          const retSpd = PLAYER.RETICLE_SPEED * (inp.reticleSpeedScale || 1.0) * 0.9;
+          p.chaseX = clamp(p.chaseX + inX * retSpd * dt, -0.95, 0.95);
+          p.chaseY = clamp(p.chaseY + inY * retSpd * dt, -0.88, 0.88);
+        }
+        // Smoothly pull nose crosshair toward target circle
+        p.retX = p.chaseX * 0.45;
+        p.retY = p.chaseY * 0.45;
+      } else if (inp.useDirectAim) {
+        // Classic Mouse / Touch / Gamepad: direct reticle target with gentle smoothing
         const aimBlend = 1.0 - Math.exp(-16.0 * dt);
         p.retX += (clamp(inp.aimX, -1.0, 1.0) - p.retX) * aimBlend;
         p.retY += (clamp(inp.aimY, -1.0, 1.0) - p.retY) * aimBlend;
+        p.chaseX = p.retX;
+        p.chaseY = p.retY;
       } else {
         // Pure keyboard mode (exact original spring-back behavior + configurable sensitivity)
         const inX = (inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0);
@@ -545,6 +568,8 @@ export class GameSimulation {
           p.retY *= Math.exp(-PLAYER.RETICLE_RETURN_RATE * dt);
           if (Math.abs(p.retY) < 0.01) p.retY = 0.0;
         }
+        p.chaseX = p.retX;
+        p.chaseY = p.retY;
       }
 
       if (inp.rollL) {
@@ -564,6 +589,8 @@ export class GameSimulation {
         p.up = vCross(p.fwd, p.right);
         p.retX = 0.0;
         p.retY = 0.0;
+        p.chaseX = 0.0;
+        p.chaseY = 0.0;
         this.showMsg('STABILISIERT', 0.8);
       }
     }
@@ -583,21 +610,28 @@ export class GameSimulation {
     this.fovX = this.baseFovX * (1.0 - (p.speed - 48.0) * 0.0022);
     this.fovY = this.fovX * 0.48;
 
-    // Twin Lasers
+    // Twin Autocannon Bullets with Muzzle Flash & subtle ballistic spread
     if (inp.shoot && p.shootCd <= 0.0) {
       const aimDir = p.trick !== null ? p.fwd : this.getAimDir();
-      const aimTarget = vAdd(p.pos, vMul(aimDir, 85.0));
-      const boltSpeed = p.speed + 185.0;
+      const aimTarget = vAdd(p.pos, vMul(aimDir, 90.0));
+      const bulletSpeed = p.speed + 205.0;
 
-      const leftGun = vAdd(p.pos, vMul(p.right, -1.4));
-      const rightGun = vAdd(p.pos, vMul(p.right, 1.4));
-      const velL = vMul(vNorm(vSub(aimTarget, leftGun)), boltSpeed);
-      const velR = vMul(vNorm(vSub(aimTarget, rightGun)), boltSpeed);
-
-      this.projectiles.push(createProjectile('player', leftGun, velL, 2.3));
-      this.projectiles.push(createProjectile('player', rightGun, velR, 2.3));
-      p.shootCd = PLAYER.SHOOT_CD;
-      this.events.emit('laser', { pos: p.pos });
+      for (const side of [-1.45, 1.45]) {
+        const muzzle = vAdd(vAdd(p.pos, vMul(p.right, side)), vMul(p.fwd, 1.85));
+        const rawDir = vNorm(vSub(aimTarget, muzzle));
+        // Subtle authentic autocannon dispersion
+        const spread = vAdd(
+          rawDir,
+          vAdd(vMul(p.right, randRange(-0.011, 0.011)), vMul(p.up, randRange(-0.011, 0.011))),
+        );
+        const vel = vMul(vNorm(spread), bulletSpeed);
+        this.projectiles.push(createProjectile('player', muzzle, vel, 2.1, 'player_bullet'));
+        this.addParticle(muzzle, vMul(p.fwd, p.speed * 0.35 + 6.0), 'smoke', 0.18);
+      }
+      p.muzzleFlashTimer = 0.075;
+      p.muzzleSide = p.muzzleSide ? 0 : 1;
+      p.shootCd = Math.max(0.085, PLAYER.SHOOT_CD * 0.85);
+      this.events.emit('bullet', { pos: p.pos });
     }
 
     // Manual Lock-On Toggle (T)
@@ -694,6 +728,7 @@ export class GameSimulation {
     }
 
     if (p.shootCd > 0) p.shootCd -= dt;
+    if (p.muzzleFlashTimer > 0) p.muzzleFlashTimer = Math.max(0, p.muzzleFlashTimer - dt);
     if (p.missileCd > 0) p.missileCd -= dt;
     if (p.flareCd > 0) p.flareCd -= dt;
     if (p.invuln > 0) p.invuln -= dt;
@@ -747,24 +782,37 @@ export class GameSimulation {
         if (!p.cobraRecovering) {
           if (holdingS || p.trickTimer < 0.55) {
             const stallDroop = Math.max(0.0, (16.0 - p.speed) / 16.0) * 0.75;
-            const targetAng = (1.88 - stallDroop) + Math.sin(this.timeElapsed * 14.0) * 0.04;
-            p.cobraAngle += (targetAng - p.cobraAngle) * Math.min(1.0, 10.0 * dt);
+            const pitchIn = inp.useDirectAim
+              ? (Math.abs(inp.aimY) > 0.14 ? clamp(inp.aimY, -1.0, 1.0) : 0.0)
+              : ((inp.up ? 1.0 : 0.0) - (inp.down ? 0.35 : 0.0));
+            const targetAng = clamp((1.65 - stallDroop) + pitchIn * 0.65, 0.35, 2.35) + Math.sin(this.timeElapsed * 14.0) * 0.03;
+            p.cobraAngle += (targetAng - p.cobraAngle) * Math.min(1.0, 9.0 * dt);
 
             const bleedRate = !inp.boost ? 16.0 : 9.5;
             p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - bleedRate * dt);
 
             const steer = inp.useDirectAim
-              ? (Math.abs(inp.aimX) > 0.15 ? clamp(inp.aimX, -1.0, 1.0) : 0.0)
+              ? (Math.abs(inp.aimX) > 0.14 ? clamp(inp.aimX, -1.0, 1.0) : 0.0)
               : ((inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0));
             if (steer !== 0.0) {
-              const yawD = steer * 1.45 * dt;
+              const yawD = steer * 1.95 * dt;
               p.trickBaseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseUp, yawD);
               p.trickBaseRight = rotateAxis(p.trickBaseRight, p.trickBaseUp, yawD);
             }
 
-            p.fwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
-            p.up = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
-            p.right = [...p.trickBaseRight];
+            // Active Roll during Cobra drift (Q/E, R-Stick, or L3/R3)
+            const rollIn = (inp.rollL ? 1.0 : 0.0) - (inp.rollR ? 1.0 : 0.0);
+            if (rollIn !== 0.0) {
+              p.cobraRoll += rollIn * 3.1 * dt;
+            } else {
+              p.cobraRoll *= Math.exp(-3.2 * dt);
+            }
+
+            const baseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
+            const baseUp = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
+            p.fwd = baseFwd;
+            p.up = rotateAxis(baseUp, baseFwd, p.cobraRoll);
+            p.right = rotateAxis(p.trickBaseRight, baseFwd, p.cobraRoll);
 
             const liftRatio = Math.min(1.0, p.speed / 28.0);
             const gravityPull = (1.0 - liftRatio) * 19.0;
@@ -785,9 +833,12 @@ export class GameSimulation {
           }
         } else {
           p.cobraAngle = Math.max(0.0, p.cobraAngle - 6.2 * dt);
-          p.fwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
-          p.up = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
-          p.right = [...p.trickBaseRight];
+          p.cobraRoll *= Math.exp(-8.0 * dt);
+          const baseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
+          const baseUp = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
+          p.fwd = baseFwd;
+          p.up = rotateAxis(baseUp, baseFwd, p.cobraRoll);
+          p.right = rotateAxis(p.trickBaseRight, baseFwd, p.cobraRoll);
           p.sinkVel *= Math.exp(-6.0 * dt);
           const driftMove = vSub(vMul(p.driftVec, p.speed), [0.0, p.sinkVel, 0.0]);
           p.pos = vAdd(p.pos, vMul(driftMove, dt));
@@ -795,6 +846,7 @@ export class GameSimulation {
             p.fwd = [...p.trickBaseFwd];
             p.up = [...p.trickBaseUp];
             p.right = [...p.trickBaseRight];
+            p.cobraRoll = 0.0;
             p.sinkVel = 0.0;
             p.trick = null;
           }
@@ -830,37 +882,74 @@ export class GameSimulation {
 
       orthonormalize(p);
     } else {
-      const aimDir = this.getAimDir();
-      const localX = vDot(aimDir, p.right);
-      const localY = vDot(aimDir, p.up);
+      if (p.controlStyle === 'chase') {
+        const tx = p.chaseX * Math.tan(this.fovX * 0.5) * PLAYER.RETICLE_SPAN_X * 2.0;
+        const ty = p.chaseY * Math.tan(this.fovY * 0.5) * PLAYER.RETICLE_SPAN_Y * 2.0;
+        const desiredDir = vNorm(vAdd(vAdd(this.camFwd, vMul(this.camRight, tx)), vMul(this.camUp, ty)));
+        const localX = vDot(desiredDir, p.right);
+        const localY = vDot(desiredDir, p.up);
 
-      const pitchRate = localY * 4.8;
-      const yawRate = localX * 3.8;
+        const pitchRate = clamp(localY * 5.2, -3.2, 3.2);
+        const yawRate = clamp(localX * 4.4, -2.8, 2.8);
 
-      if (Math.abs(pitchRate) > 1e-4) {
-        const ang = -pitchRate * dt;
-        p.fwd = rotateAxis(p.fwd, p.right, ang);
-        p.up = rotateAxis(p.up, p.right, ang);
-      }
+        if (Math.abs(pitchRate) > 1e-4) {
+          const ang = -pitchRate * dt;
+          p.fwd = rotateAxis(p.fwd, p.right, ang);
+          p.up = rotateAxis(p.up, p.right, ang);
+        }
+        if (Math.abs(yawRate) > 1e-4) {
+          const ang = yawRate * dt;
+          p.fwd = rotateAxis(p.fwd, p.up, ang);
+          p.right = rotateAxis(p.right, p.up, ang);
+        }
 
-      if (Math.abs(yawRate) > 1e-4) {
-        const ang = yawRate * dt;
-        p.fwd = rotateAxis(p.fwd, p.up, ang);
-        p.right = rotateAxis(p.right, p.up, ang);
-      }
-
-      if (!inp.rollL && !inp.rollR) {
-        const isLooping = Math.abs(p.retY) > 0.25;
-        if (!isLooping && Math.abs(p.fwd[1]) < 0.88) {
+        if (!inp.rollL && !inp.rollR && Math.abs(p.fwd[1]) < 0.88) {
           const horizRight = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
           const horizUp = vCross(p.fwd, horizRight);
-          const bankAngle = p.retX * 0.85;
+          const bankAngle = clamp(p.chaseX * 1.15, -1.05, 1.05);
           const desiredUp = vAdd(
             vMul(horizUp, Math.cos(bankAngle)),
             vMul(horizRight, Math.sin(bankAngle)),
           );
-          const rollBlend = 1.0 - Math.exp(-4.5 * dt);
+          const rollBlend = 1.0 - Math.exp(-5.5 * dt);
           p.up = vNorm(vLerp(p.up, desiredUp, rollBlend));
+        }
+
+        p.retX = clamp(p.chaseX * 0.52, -0.9, 0.9);
+        p.retY = clamp(p.chaseY * 0.52, -0.82, 0.82);
+      } else {
+        const aimDir = this.getAimDir();
+        const localX = vDot(aimDir, p.right);
+        const localY = vDot(aimDir, p.up);
+
+        const pitchRate = localY * 4.8;
+        const yawRate = localX * 3.8;
+
+        if (Math.abs(pitchRate) > 1e-4) {
+          const ang = -pitchRate * dt;
+          p.fwd = rotateAxis(p.fwd, p.right, ang);
+          p.up = rotateAxis(p.up, p.right, ang);
+        }
+
+        if (Math.abs(yawRate) > 1e-4) {
+          const ang = yawRate * dt;
+          p.fwd = rotateAxis(p.fwd, p.up, ang);
+          p.right = rotateAxis(p.right, p.up, ang);
+        }
+
+        if (!inp.rollL && !inp.rollR) {
+          const isLooping = Math.abs(p.retY) > 0.25;
+          if (!isLooping && Math.abs(p.fwd[1]) < 0.88) {
+            const horizRight = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
+            const horizUp = vCross(p.fwd, horizRight);
+            const bankAngle = p.retX * 0.85;
+            const desiredUp = vAdd(
+              vMul(horizUp, Math.cos(bankAngle)),
+              vMul(horizRight, Math.sin(bankAngle)),
+            );
+            const rollBlend = 1.0 - Math.exp(-4.5 * dt);
+            p.up = vNorm(vLerp(p.up, desiredUp, rollBlend));
+          }
         }
       }
 
@@ -989,6 +1078,52 @@ export class GameSimulation {
         this.addParticle(smokeP, [randRange(-2, 2), randRange(6, 12), randRange(-2, 2)], 'smoke', 1.2);
       }
 
+      const updateBossTurrets = (shotSpd, barrelLen, style, baseCd) => {
+        if (!b.turrets) return;
+        for (const t of b.turrets) {
+          t.cd -= dt;
+          if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 3.8);
+          if (t.flash > 0) t.flash = Math.max(0, t.flash - dt);
+
+          const basePos = vAdd(b.pos, vAdd(vMul(b.fwd, t.zOff), vMul(b.up, t.yOff)));
+          const distT = vLen(vSub(p.pos, basePos));
+          const lead = vAdd(p.pos, vMul(p.fwd, p.speed * (distT / shotSpd) * 0.52));
+          const toT = vNorm(vSub(lead, basePos));
+
+          const lx = vDot(toT, b.right);
+          const ly = vDot(toT, b.up);
+          const lz = vDot(toT, b.fwd);
+          const desiredYaw = Math.atan2(lx, lz);
+          const desiredPitch = clamp(
+            Math.asin(clamp(ly, -0.95, 0.95)),
+            b.kind === 'zeppelin' ? -1.25 : 0.04,
+            b.kind === 'zeppelin' ? 0.25 : 1.15,
+          );
+
+          let dyaw = desiredYaw - t.yaw;
+          while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+          while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+          t.yaw += clamp(dyaw, -2.2 * dt, 2.2 * dt);
+          t.pitch += clamp(desiredPitch - t.pitch, -1.6 * dt, 1.6 * dt);
+
+          const maxRange = b.kind === 'zeppelin' ? 195.0 : 225.0;
+          if (t.cd <= 0 && distT < maxRange && Math.abs(dyaw) < 0.75) {
+            t.cd = baseCd + Math.random() * 0.55;
+            t.recoil = 1.0;
+            t.flash = 0.14;
+            const cp = Math.cos(t.pitch);
+            const tDir = vNorm(vAdd(
+              vAdd(vMul(b.right, Math.sin(t.yaw) * cp), vMul(b.up, Math.sin(t.pitch))),
+              vMul(b.fwd, Math.cos(t.yaw) * cp),
+            ));
+            const muzzlePos = vAdd(basePos, vMul(tDir, barrelLen));
+            this.projectiles.push(createProjectile('enemy', muzzlePos, vMul(tDir, shotSpd), b.kind === 'zeppelin' ? 3.8 : 4.1, style));
+            this.addParticle(muzzlePos, vMul(tDir, 8.0), 'smoke', 0.45);
+            this.events.emit('boss_cannon', { kind: b.kind, pos: muzzlePos });
+          }
+        }
+      };
+
       if (b.kind === 'zeppelin') {
         const toP = vSub([p.pos[0], b.pos[1], p.pos[2]], b.pos);
         const dHoriz = vLen(toP);
@@ -997,15 +1132,7 @@ export class GameSimulation {
         b.right = vNorm(vCross([0.0, 1.0, 0.0], b.fwd));
         b.pos = vAdd(b.pos, vMul(b.fwd, b.speed * dt));
 
-        if (b.shootTimer <= 0 && dHoriz < 190.0) {
-          b.shootTimer = Math.max(0.95, 1.8 - this.zepLevel * 0.1);
-          for (const offset of [-12.0, 0.0, 12.0]) {
-            const tp = vAdd(b.pos, vMul(b.fwd, offset));
-            const lead = vAdd(p.pos, vMul(p.fwd, p.speed * (dHoriz / 78.0) * 0.5));
-            const sdir = vNorm(vSub(lead, tp));
-            this.projectiles.push(createProjectile('enemy', tp, vMul(sdir, 78.0), 3.6));
-          }
-        }
+        updateBossTurrets(80.0, 4.6, 'boss_goliath', Math.max(1.2, 2.2 - this.zepLevel * 0.1));
 
         if (b.spawnEscortTimer <= 0 && this.enemies.length < 5) {
           b.spawnEscortTimer = 8.0;
@@ -1033,17 +1160,7 @@ export class GameSimulation {
         b.right = vNorm(vCross([0.0, 1.0, 0.0], b.fwd));
         b.pos = vAdd(b.pos, vMul(b.fwd, b.speed * dt));
 
-        const dPlayer = vLen(vSub(p.pos, b.pos));
-        if (b.shootTimer <= 0 && dPlayer < 210.0) {
-          b.shootTimer = Math.max(1.0, 1.9 - this.shipLevel * 0.1);
-          for (const offset of [-24.0, -13.0, 13.0, 24.0]) {
-            const tp = vAdd(b.pos, vMul(b.fwd, offset));
-            tp[1] = 5.5;
-            const lead = vAdd(p.pos, vMul(p.fwd, p.speed * (dPlayer / 82.0) * 0.55));
-            const sdir = vNorm(vSub(lead, tp));
-            this.projectiles.push(createProjectile('enemy', tp, vMul(sdir, 82.0), 3.8));
-          }
-        }
+        updateBossTurrets(86.0, 6.8, 'boss_titan', Math.max(1.35, 2.4 - this.shipLevel * 0.12));
 
         if (b.spawnEscortTimer <= 0 && this.enemies.length < 5) {
           b.spawnEscortTimer = 8.5;
@@ -1116,20 +1233,55 @@ export class GameSimulation {
         }
 
         const oldFwd = e.fwd;
+        if (e.evadeCooldown > 0) e.evadeCooldown -= dt;
+
+        // Randomized last-second evasion state machine (no more head-on kamikaze ramming!)
+        if (e.aiState === 'approach') {
+          if (dist < (e.evadeDist || 40) && e.evadeCooldown <= 0) {
+            e.aiState = 'evade';
+            e.evadeTimer = randRange(0.95, 1.65);
+            const away = vNorm(vSub(e.pos, p.pos));
+            const sideSign = Math.random() < 0.5 ? -1.0 : 1.0;
+            const sideVec = vNorm(vCross([0.0, 1.0, 0.0], away));
+            const climb = randRange(0.28, 0.72) * (Math.random() < 0.25 && e.pos[1] > 28 ? -0.5 : 1.0);
+            e.evadeDir = vNorm(vAdd(vAdd(vMul(sideVec, sideSign * randRange(0.8, 1.35)), [0, climb, 0]), vMul(away, 0.35)));
+          }
+        } else if (e.aiState === 'evade') {
+          e.evadeTimer -= dt;
+          if (e.evadeTimer <= 0 || dist > 95.0) {
+            e.aiState = 'reposition';
+            e.evadeTimer = randRange(0.8, 1.5);
+          }
+        } else if (e.aiState === 'reposition') {
+          e.evadeTimer -= dt;
+          if (e.evadeTimer <= 0 || dist > 110.0) {
+            e.aiState = 'approach';
+            e.evadeCooldown = randRange(1.8, 3.6);
+            e.evadeDist = e.kind === 'ace' ? randRange(36, 82) : randRange(26, 68);
+          }
+        }
+
         if (dist > 1.0) {
-          const targetDir = vNorm(toPlayer);
-          const turnRate = e.kind === 'fighter' ? ENEMIES.FIGHTER.turnRate : ENEMIES.ACE.turnRate;
+          let targetDir = vNorm(toPlayer);
+          let turnRate = e.kind === 'fighter' ? ENEMIES.FIGHTER.turnRate : ENEMIES.ACE.turnRate;
+          if (e.aiState === 'evade') {
+            targetDir = e.evadeDir;
+            turnRate *= 2.4;
+          } else if (e.aiState === 'reposition') {
+            targetDir = vNorm(vAdd(vMul(vNorm(toPlayer), -0.5), [e.evadeDir[0] * 0.8, 0.25, e.evadeDir[2] * 0.8]));
+            turnRate *= 1.15;
+          }
           e.fwd = vNorm(vLerp(e.fwd, targetDir, Math.min(1.0, turnRate * dt)));
         }
         const turnLat = vDot(vSub(e.fwd, oldFwd), e.right);
         const horizR = vNorm(vCross([0.0, 1.0, 0.0], e.fwd));
         const horizU = vCross(e.fwd, horizR);
-        const bank = clamp(turnLat * 18.0, -0.85, 0.85);
+        const bank = clamp(turnLat * 18.0, -0.95, 0.95);
         const desiredU = vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank)));
-        e.up = vNorm(vLerp(e.up, desiredU, Math.min(1.0, 5.0 * dt)));
+        e.up = vNorm(vLerp(e.up, desiredU, Math.min(1.0, 5.5 * dt)));
         orthonormalize(e);
 
-        e.pos = vAdd(e.pos, vMul(e.fwd, e.speed * dt));
+        e.pos = vAdd(e.pos, vMul(e.fwd, e.speed * (e.aiState === 'evade' ? 1.14 : 1.0) * dt));
         if (e.pos[1] < 9.0) e.pos[1] = 9.0;
 
         e.contrailTimer -= dt;
@@ -1173,11 +1325,13 @@ export class GameSimulation {
         }
       } else if (e.shootTimer <= 0 && dist > 18.0 && dist < 155.0) {
         e.shootTimer = Math.max(1.1, 2.8 - this.wave * 0.1) + randRange(0.0, 1.0);
-        const shotSpd = 74.0;
-        const firePos = e.kind === 'boat' ? [e.pos[0], e.pos[1] + 2.5, e.pos[2]] : [...e.pos];
+        const isShipOrGround = e.kind === 'boat' || e.kind === 'bunker';
+        const shotSpd = isShipOrGround ? 70.0 : 80.0;
+        const shotStyle = isShipOrGround ? 'enemy_ship' : 'enemy_plane';
+        const firePos = e.kind === 'boat' ? [e.pos[0], e.pos[1] + 3.2, e.pos[2]] : [...e.pos];
         const leadPos = vAdd(p.pos, vMul(p.fwd, p.speed * (dist / shotSpd) * 0.6));
         const shotDir = vNorm(vSub(leadPos, firePos));
-        this.projectiles.push(createProjectile('enemy', firePos, vMul(shotDir, shotSpd), 3.3));
+        this.projectiles.push(createProjectile('enemy', firePos, vMul(shotDir, shotSpd), 3.4, shotStyle));
       }
 
       if (dist < (e.kind === 'boat' ? 6.5 : 4.5)) {

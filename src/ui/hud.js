@@ -52,6 +52,7 @@ export class GameHUD {
     this.elFlashMsg = this.$('flash-msg');
 
     this.elReticle = this.$('reticle');
+    this.elChaseCursor = this.$('chase-cursor');
     this.elLockMarker = this.$('lock-marker');
     this.elLockFrame = this.$('lock-frame');
     this.elLockTag = this.$('lock-tag');
@@ -113,6 +114,20 @@ export class GameHUD {
         this.input.setMode(btn.dataset.mode);
         this.syncModeUI();
       });
+    });
+
+    // Classic vs Verfolgend (War Thunder Arcade) pills
+    document.querySelectorAll('.style-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.input.settings.flightControlStyle = btn.dataset.style === 'chase' ? 'chase' : 'classic';
+        this.input.applySettings(this.input.settings);
+        this.syncModeUI();
+      });
+    });
+
+    // In-game Pause button
+    this.$('hud-pause-btn')?.addEventListener('click', () => {
+      if (this.cb.onPause) this.cb.onPause();
     });
 
     // In-game mode cycle button
@@ -261,8 +276,12 @@ export class GameHUD {
 
   syncModeUI() {
     const mode = this.input.mode;
+    const style = this.input.settings.flightControlStyle === 'chase' ? 'chase' : 'classic';
     document.querySelectorAll('.mode-pill').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === mode);
+    });
+    document.querySelectorAll('.style-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.style === style);
     });
     if (this.elModeLabel) {
       this.elModeLabel.textContent = `MODUS: ${MODE_LABELS[mode]}`;
@@ -275,50 +294,80 @@ export class GameHUD {
 
     const kb = (id) => formatKeyCode(this.input.settings.keyBindings[id]);
     const gp = (id) => formatGamepadButton(this.input.settings.gamepadBindings[id]);
+    const isGp = mode === 'gamepad';
+    const isTouch = mode === 'touch';
+
+    // Helper for single action label in active mode
+    const lbl = (id) => (isGp ? `[${gp(id)}]` : isTouch ? '' : `[${kb(id)}]`);
+
+    // Update ALL HUD / Modal / Photo / Game-Over hardcoded key hints dynamically!
+    const setText = (id, text) => {
+      const el = this.$(id);
+      if (el) el.textContent = text;
+    };
+    setText('lbl-lock-hint', isTouch ? 'Ziel' : `Ziel ${lbl('toggleLock')}`);
+    setText('lbl-flare-hint', isTouch ? 'Flares' : `Flares ${lbl('flare')}`);
+    setText('lbl-restart-hint', isGp ? 'NOCHMAL ABHEBEN [A]' : isTouch ? 'NOCHMAL ABHEBEN' : 'NOCHMAL ABHEBEN [R]');
+    setText('lbl-pause-resume-hint', isGp ? 'START / B' : isTouch ? 'TIPPEN' : 'ESC');
+    setText('lbl-skip-intro', isGp ? 'ÜBERSPRINGEN [A]' : isTouch ? 'ÜBERSPRINGEN' : 'ÜBERSPRINGEN [LEERTASTE]');
+    setText('stall-alert', isGp
+      ? `! STALL — ZU LANGSAM! [${gp('cobra')}] LOSLASSEN !`
+      : isTouch
+        ? '! STALL — ZU LANGSAM! DRIFT LOSLASSEN !'
+        : `! STALL — ZU LANGSAM! [${kb('down')}] LOSLASSEN !`);
+    setText('lbl-photo-zin', isGp ? `ZOOM + [${gp('boost')}]` : isTouch ? 'ZOOM +' : `ZOOM + [${kb('rollR')}]`);
+    setText('lbl-photo-zout', isGp ? `ZOOM − [${gp('brake')}]` : isTouch ? 'ZOOM −' : `ZOOM − [${kb('rollL')}]`);
+    setText('lbl-photo-hud', isGp ? `HUD [${gp('hideHud')}]` : isTouch ? 'HUD' : `HUD [${kb('hideHud')}]`);
+    setText('lbl-photo-exit', isGp ? `ZURÜCK [${gp('photo')}]` : isTouch ? 'ZURÜCK' : `ZURÜCK [${kb('photo')}]`);
+    setText('photo-hint-text', isGp
+      ? `STICK: DREHEN · ${gp('boost')}/${gp('brake')}: ZOOM`
+      : isTouch
+        ? '1 FINGER: DREHEN · PINCH: ZOOM'
+        : `ZIEHEN: DREHEN · ${kb('rollR')}/${kb('rollL')}: ZOOM`);
 
     if (mode === 'mouse') {
       this.elControlsGrid.innerHTML = `
-        <div class="ctrl-row"><span class="ctrl-key">Maus</span><span class="ctrl-desc">Fadenkreuz & Zielen</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">LMB / ${kb('shoot')}</span><span class="ctrl-desc">Zwillings-Laser</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">Maus</span><span class="ctrl-desc">${style === 'chase' ? 'Zielkreis (Verfolgend)' : 'Fadenkreuz & Zielen'}</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">LMB / ${kb('shoot')}</span><span class="ctrl-desc">Bordkanone (Kugeln)</span></div>
         <div class="ctrl-row"><span class="ctrl-key">RMB / ${kb('missile')}</span><span class="ctrl-desc">Zielsuchrakete</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('toggleLock')} / ${kb('flare')}</span><span class="ctrl-desc">Zielerfassung / Flares</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('boost')} / ${kb('brake')}</span><span class="ctrl-desc">Nachbrenner / Luftbremse</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">2x ${kb('left')}/${kb('right')}/${kb('down')}/${kb('up')}</span><span class="ctrl-desc">Rolle / Cobra / 180°</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">2x ${kb('left')}/${kb('right')}/${kb('down')}/${kb('up')}</span><span class="ctrl-desc">Rolle / 3D-Drift / 180°</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('rollL')} / ${kb('rollR')} / ${kb('level')}</span><span class="ctrl-desc">Rolle L/R / Stabilisieren</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">${kb('photo')} / ${kb('hideHud')}</span><span class="ctrl-desc">Fotomodus / HUD aus</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('photo')} / ESC</span><span class="ctrl-desc">Fotomodus / Pause</span></div>
       `;
       this.elFooter.innerHTML =
-        `<strong>[Maus]</strong> Zielen &nbsp;<strong>[LMB/${kb('shoot')}]</strong> Laser &nbsp;<strong>[RMB/${kb('missile')}]</strong> Rakete &nbsp;<strong>[${kb('toggleLock')}]</strong> Ziel &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('photo')}]</strong> Foto &nbsp;<strong>[ESC]</strong> Menü`;
+        `<strong>[Maus]</strong> ${style === 'chase' ? 'Zielkreis' : 'Zielen'} &nbsp;<strong>[LMB/${kb('shoot')}]</strong> Kanone &nbsp;<strong>[RMB/${kb('missile')}]</strong> Rakete &nbsp;<strong>[${kb('toggleLock')}]</strong> Ziel &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('photo')}]</strong> Foto &nbsp;<strong>[ESC]</strong> Pause`;
     } else if (mode === 'keyboard') {
       this.elControlsGrid.innerHTML = `
-        <div class="ctrl-row"><span class="ctrl-key">${kb('up')}${kb('left')}${kb('down')}${kb('right')} / Pfeile</span><span class="ctrl-desc">Fadenkreuz (${kb('up')} = Loop)</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('up')}${kb('left')}${kb('down')}${kb('right')} / Pfeile</span><span class="ctrl-desc">${style === 'chase' ? 'Zielkreis (Verfolgend)' : `Fadenkreuz (${kb('up')} = Loop)`}</span></div>
         <div class="ctrl-row"><span class="ctrl-key">2x ${kb('left')} / 2x ${kb('right')}</span><span class="ctrl-desc">Ausweichrolle (untreffbar!)</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">2x ${kb('down')} (+ halten)</span><span class="ctrl-desc">Kvochur’s Bell / Dauer-Drift</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">2x ${kb('down')} (+ halten)</span><span class="ctrl-desc">3D-Drift (Pitch/Yaw/Roll)</span></div>
         <div class="ctrl-row"><span class="ctrl-key">2x ${kb('up')}</span><span class="ctrl-desc">Schnelle 180°-Wende</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('boost')} / ${kb('brake')}</span><span class="ctrl-desc">Nachbrenner / Luftbremse</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">${kb('shoot')}</span><span class="ctrl-desc">Zwillings-Laser</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('shoot')}</span><span class="ctrl-desc">Bordkanone (Kugeln)</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('toggleLock')} / ${kb('missile')} / ${kb('flare')}</span><span class="ctrl-desc">Ziel / Rakete / Flares</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('rollL')} / ${kb('rollR')} / ${kb('level')} / ${kb('photo')}</span><span class="ctrl-desc">Rolle / Stabil. / Foto</span></div>
       `;
       this.elFooter.innerHTML =
-        `<strong>[${kb('up')}${kb('left')}${kb('down')}${kb('right')}]</strong> Steuern (2x: Tricks) &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('shoot')}]</strong> Laser &nbsp;<strong>[${kb('toggleLock')}]</strong> Ziel &nbsp;<strong>[${kb('missile')}]</strong> Rakete &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[${kb('photo')}]</strong> Foto`;
+        `<strong>[${kb('up')}${kb('left')}${kb('down')}${kb('right')}]</strong> Steuern (2x: Tricks) &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('shoot')}]</strong> Kanone &nbsp;<strong>[${kb('toggleLock')}]</strong> Ziel &nbsp;<strong>[${kb('missile')}]</strong> Rakete &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[ESC]</strong> Pause`;
     } else if (mode === 'gamepad') {
       this.elControlsGrid.innerHTML = `
-        <div class="ctrl-row"><span class="ctrl-key">L-Stick</span><span class="ctrl-desc">Steuern & Fadenkreuz</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">L-Stick</span><span class="ctrl-desc">${style === 'chase' ? 'Zielkreis (Verfolgend)' : 'Steuern & Fadenkreuz'}</span></div>
         <div class="ctrl-row"><span class="ctrl-key">R-Stick</span><span class="ctrl-desc">Rollen / Foto-Kamera</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">${gp('shoot')}</span><span class="ctrl-desc">Zwillings-Laser</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${gp('shoot')}</span><span class="ctrl-desc">Bordkanone (Kugeln)</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${gp('missile')}</span><span class="ctrl-desc">Zielsuchrakete</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${gp('boost')} / ${gp('brake')}</span><span class="ctrl-desc">Nachbrenner / Bremse</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${gp('toggleLock')} / ${gp('flare')}</span><span class="ctrl-desc">Zielerfassung / Flares</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">${gp('cobra')} (halten)</span><span class="ctrl-desc">Kvochur’s Bell / Drift</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${gp('cobra')} (halten)</span><span class="ctrl-desc">3D-Drift (Pitch/Yaw/Roll)</span></div>
         <div class="ctrl-row"><span class="ctrl-key">D-PAD ← / → / ↑</span><span class="ctrl-desc">Rolle L/R / 180°</span></div>
       `;
       this.elFooter.innerHTML =
-        `<strong>[L-Stick]</strong> Steuern &nbsp;<strong>[${gp('shoot')}]</strong> Laser &nbsp;<strong>[${gp('missile')}]</strong> Rakete &nbsp;<strong>[${gp('boost')}/${gp('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${gp('toggleLock')}]</strong> Ziel &nbsp;<strong>[${gp('flare')}]</strong> Flares &nbsp;<strong>[${gp('photo')}]</strong> Foto`;
+        `<strong>[L-Stick]</strong> ${style === 'chase' ? 'Zielkreis' : 'Steuern'} &nbsp;<strong>[${gp('shoot')}]</strong> Kanone &nbsp;<strong>[${gp('missile')}]</strong> Rakete &nbsp;<strong>[${gp('boost')}/${gp('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${gp('toggleLock')}]</strong> Ziel &nbsp;<strong>[${gp('flare')}]</strong> Flares &nbsp;<strong>[${gp('photo')}]</strong> Foto &nbsp;<strong>[START]</strong> Pause`;
     } else {
       this.elControlsGrid.innerHTML = `
-        <div class="ctrl-row"><span class="ctrl-key">Stick links</span><span class="ctrl-desc">Steuern & Fadenkreuz</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">FEUER</span><span class="ctrl-desc">Zwillings-Laser (halten)</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">Stick links</span><span class="ctrl-desc">${style === 'chase' ? 'Zielkreis (Verfolgend)' : 'Steuern & Fadenkreuz'}</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">FEUER</span><span class="ctrl-desc">Bordkanone (halten)</span></div>
         <div class="ctrl-row"><span class="ctrl-key">ZIEL / RAK</span><span class="ctrl-desc">Lock-On / Zielsuchrakete</span></div>
         <div class="ctrl-row"><span class="ctrl-key">FLARE</span><span class="ctrl-desc">SAM-Täuschkörper</span></div>
         <div class="ctrl-row"><span class="ctrl-key">BOOST / BREMS</span><span class="ctrl-desc">Nachbrenner / Luftbremse</span></div>
@@ -432,7 +481,12 @@ export class GameHUD {
       const blink = Math.floor(sim.timeElapsed * 8) % 2 === 0;
       this.elSamAlert.classList.remove('hidden');
       this.elSamAlert.classList.toggle('alt', !blink);
-      this.elSamAlert.textContent = `!!! RAKETEN-ANFLUG (${Math.round(minD)}m) — [G] FLARES !!!`;
+      const flareHint = this.input.mode === 'gamepad'
+        ? `[${formatGamepadButton(this.input.settings.gamepadBindings.flare)}]`
+        : this.input.mode === 'touch'
+          ? ''
+          : `[${formatKeyCode(this.input.settings.keyBindings.flare)}]`;
+      this.elSamAlert.textContent = `!!! RAKETEN-ANFLUG (${Math.round(minD)}m) — ${flareHint ? flareHint + ' ' : ''}FLARES !!!`;
     } else {
       this.elSamAlert.classList.add('hidden');
     }
@@ -448,19 +502,32 @@ export class GameHUD {
       this.elFlashMsg.classList.add('hidden');
     }
 
-    // Virtual Crosshair Reticle
+    // War Thunder Arcade Chase Target Circle + Virtual Crosshair Reticle
     if (p.trick === null) {
-      this.elReticle.classList.remove('hidden');
       const vw = window.innerWidth;
       const vh = window.innerHeight;
+      this.elReticle.classList.remove('hidden');
       const sx = vw * 0.5 + p.retX * (vw * PLAYER.RETICLE_SPAN_X);
       const sy = vh * 0.5 - p.retY * (vh * PLAYER.RETICLE_SPAN_Y);
       this.elReticle.style.left = `${sx}px`;
       this.elReticle.style.top = `${sy}px`;
       this.elReticle.classList.toggle('lock-on', p.lockEnabled && !p.lockedTargetId);
       this.elReticle.classList.toggle('locked', Boolean(p.lockEnabled && p.lockedTargetId));
+
+      if (this.elChaseCursor) {
+        const showChase = (p.controlStyle || this.input.settings.flightControlStyle) === 'chase';
+        this.elChaseCursor.classList.toggle('hidden', !showChase);
+        if (showChase) {
+          const cx = vw * 0.5 + (p.chaseX ?? p.retX) * (vw * PLAYER.RETICLE_SPAN_X);
+          const cy = vh * 0.5 - (p.chaseY ?? p.retY) * (vh * PLAYER.RETICLE_SPAN_Y);
+          this.elChaseCursor.style.left = `${cx}px`;
+          this.elChaseCursor.style.top = `${cy}px`;
+          this.elChaseCursor.classList.toggle('locked', Boolean(p.lockEnabled && p.lockedTargetId));
+        }
+      }
     } else {
       this.elReticle.classList.add('hidden');
+      this.elChaseCursor?.classList.add('hidden');
     }
 
     // 3D-to-2D Lock Marker

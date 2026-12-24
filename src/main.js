@@ -1,10 +1,13 @@
-// HyperFlightWEB — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
-// Renderer, InputManager, Cockpit HUD, Settings Modal, and PWA registration.
+// HyperFlightWEB v1.0.3 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
+// Procedural Web Audio Engine, Carrier Launch Intro, Real Pause Screen, Fullscreen,
+// Renderer, InputManager, Cockpit HUD, Settings Modal, Gamepad Navigation, and PWA registration.
 
 import './ui/styles.css';
 import { SIM } from './core/constants.js';
+import { SoundEngine } from './audio/soundEngine.js';
 import { InputManager } from './input/inputManager.js';
 import { VSClient } from './net/vsClient.js';
+import { CarrierLaunchIntro } from './render/carrierIntro.js';
 import { GameRenderer } from './render/renderer.js';
 import { GameSimulation } from './sim/simulation.js';
 import { GameHUD } from './ui/hud.js';
@@ -31,25 +34,130 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 const canvas = document.getElementById('game-canvas');
 const renderer = new GameRenderer(canvas);
 const input = new InputManager(canvas);
+const sound = new SoundEngine();
 const sim = new GameSimulation({ highScore: loadHighScore() });
 const vsClient = new VSClient();
+const carrierIntro = new CarrierLaunchIntro(renderer, sound);
 
-let appState = 'start'; // 'start' | 'playing' | 'vs' | 'gameover'
+// Sync initial audio settings
+sound.setVolume(input.settings.masterVolume ?? 0.7, Boolean(input.settings.muted));
+
+// Unlock Web Audio on first user interaction
+const unlockAudio = () => sound.unlock();
+window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
+
+// Global subtle UI click sound for buttons & tabs
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  sound.unlock();
+  if (btn.classList.contains('st-tab')) sound.uiTab();
+  else if (btn.id === 'btn-launch' || btn.id === 'btn-restart') sound.uiConfirmLaunch();
+  else if (btn.id === 'btn-pause-resume') sound.uiClick();
+  else if (btn.id === 'btn-settings-close' || btn.id === 'vs-btn-close') sound.uiBack();
+  else sound.uiClick();
+}, true);
+
+// Fullscreen toggle (Electron Desktop IPC or standard Browser Fullscreen API)
+async function toggleFullscreen() {
+  try {
+    if (window.hyperflightDesktop?.toggleFullscreen) {
+      await window.hyperflightDesktop.toggleFullscreen();
+      return;
+    }
+    if (!document.fullscreenElement) {
+      await document.documentElement.requestFullscreen?.();
+    } else {
+      await document.exitFullscreen?.();
+    }
+  } catch {
+    // Ignore browser denial errors
+  }
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'F11') {
+    e.preventDefault();
+    toggleFullscreen();
+  }
+});
+
+let appState = 'start'; // 'start' | 'intro' | 'playing' | 'paused' | 'vs' | 'gameover'
+let pausedFrom = 'playing'; // 'playing' | 'vs'
 let vsInputAcc = 0;
 
-function startFlight() {
-  vsClient.disconnect();
+const pauseScreen = document.getElementById('pause-screen');
+const introHud = document.getElementById('carrier-intro-hud');
+const introStatus = document.getElementById('carrier-status-text');
+
+function enterActiveSinglePlayer() {
   sim.reset();
+  renderer.clearDynamicEntities();
   appState = 'playing';
   input.clearAll();
   input.active = true;
+  pauseScreen.classList.add('hidden');
+  introHud.classList.add('hidden');
   hud.showScreen('playing', sim);
   renderer.render(sim);
   hud.update(sim, renderer);
 }
 
+function startFlight() {
+  vsClient.disconnect();
+  pauseScreen.classList.add('hidden');
+  sim.reset();
+  renderer.clearDynamicEntities();
+
+  if (input.settings.playCarrierIntro !== false) {
+    // Carrier launch intro runs cleanly ONCE game is loaded and player starts a round
+    appState = 'intro';
+    input.clearAll();
+    input.active = false;
+    document.getElementById('start-screen')?.classList.add('hidden');
+    document.getElementById('game-over-screen')?.classList.add('hidden');
+    document.getElementById('hud')?.classList.add('hidden');
+    introHud.classList.remove('hidden');
+    carrierIntro.start({
+      onStatus: (txt) => {
+        if (introStatus) introStatus.textContent = txt;
+      },
+      onDone: () => {
+        introHud.classList.add('hidden');
+        enterActiveSinglePlayer();
+      },
+    });
+  } else {
+    enterActiveSinglePlayer();
+  }
+}
+
+function openPause() {
+  if (appState !== 'playing' && appState !== 'vs') return;
+  pausedFrom = appState;
+  appState = 'paused';
+  input.clearAll();
+  input.active = false;
+  sound.uiPause();
+  pauseScreen.classList.remove('hidden');
+  document.getElementById('pause-subtitle').textContent =
+    pausedFrom === 'vs' ? 'VS-MATCH LÄUFT WEITER' : 'EINSATZ ANGEHALTEN — KEIN RESET';
+  document.getElementById('btn-pause-restart').classList.toggle('hidden', pausedFrom === 'vs');
+}
+
+function resumeFromPause() {
+  if (appState !== 'paused') return;
+  pauseScreen.classList.add('hidden');
+  appState = pausedFrom;
+  input.clearAll();
+  input.active = true;
+  hud.syncModeUI();
+}
+
 function startVSMatch() {
   appState = 'vs';
+  pauseScreen.classList.add('hidden');
   input.clearAll();
   input.active = true;
   hud.showScreen('playing', sim);
@@ -57,17 +165,23 @@ function startVSMatch() {
 }
 
 function returnToMenu() {
-  if (appState === 'vs') {
+  carrierIntro.skip();
+  introHud.classList.add('hidden');
+  pauseScreen.classList.add('hidden');
+  if (appState === 'vs' || pausedFrom === 'vs') {
     vsClient.disconnect();
     document.getElementById('vs-hud')?.classList.add('hidden');
     document.getElementById('vs-end-screen')?.classList.add('hidden');
   }
+  pausedFrom = 'playing';
   appState = 'start';
   input.active = false;
   input.clearAll();
   sim.reset();
+  renderer.clearDynamicEntities();
   renderer.clearRemotePlayers();
   hud.showScreen('start', sim);
+  sound.updateFlightLoop({ active: false });
 }
 
 function downloadScreenshot() {
@@ -85,12 +199,16 @@ const hud = new GameHUD(input, {
   onStart: startFlight,
   onRestart: startFlight,
   onQuit: returnToMenu,
+  onPause: openPause,
   onScreenshot: downloadScreenshot,
 });
 
 const settingsUI = new ControlSettingsUI(input, {
   onOpenChange: () => hud.syncModeUI(),
-  onSettingsApplied: () => hud.syncModeUI(),
+  onSettingsApplied: () => {
+    sound.setVolume(input.settings.masterVolume ?? 0.7, Boolean(input.settings.muted));
+    hud.syncModeUI();
+  },
 });
 
 const vsUI = new VSUI(vsClient, {
@@ -99,9 +217,12 @@ const vsUI = new VSUI(vsClient, {
 });
 
 const gamepadNav = new GamepadMenuNavigator(input, {
+  sound,
   onBack: (containerId) => {
     if (containerId === 'settings-modal') settingsUI.close();
     else if (containerId === 'layout-edit-bar') settingsUI.exitLayoutEdit();
+    else if (containerId === 'pause-screen') resumeFromPause();
+    else if (containerId === 'carrier-intro-hud') carrierIntro.skip();
     else if (containerId === 'vs-modal') vsUI.closeModal();
     else if (containerId === 'vs-end-screen' || containerId === 'game-over-screen') returnToMenu();
   },
@@ -111,9 +232,24 @@ const openSettingsForCurrentMode = () => {
   const tab = input.mode === 'gamepad' ? 'gp' : input.mode === 'touch' ? 'touch' : 'kb';
   settingsUI.open(tab);
 };
+
+// Wire buttons
 document.getElementById('btn-open-settings').addEventListener('click', openSettingsForCurrentMode);
 document.getElementById('hud-setup-btn').addEventListener('click', openSettingsForCurrentMode);
 document.getElementById('btn-open-vs').addEventListener('click', () => vsUI.openModal());
+
+document.getElementById('btn-fullscreen-menu')?.addEventListener('click', toggleFullscreen);
+document.getElementById('btn-settings-fullscreen')?.addEventListener('click', toggleFullscreen);
+document.getElementById('btn-pause-fullscreen')?.addEventListener('click', toggleFullscreen);
+
+document.getElementById('btn-pause-resume')?.addEventListener('click', resumeFromPause);
+document.getElementById('btn-pause-settings')?.addEventListener('click', openSettingsForCurrentMode);
+document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
+  pauseScreen.classList.add('hidden');
+  startFlight();
+});
+document.getElementById('btn-pause-menu')?.addEventListener('click', returnToMenu);
+document.getElementById('btn-skip-intro')?.addEventListener('click', () => carrierIntro.skip());
 
 // Auto-open VS join screen if launched from iPad LAN invite link (`?join=HF-...`)
 const params = new URLSearchParams(window.location.search);
@@ -122,22 +258,38 @@ if (autoJoinCode) {
   vsUI.openModal(autoJoinCode);
 }
 
-// Hook for future procedural Web Audio synthesis
+// Connect procedural Web Audio Engine + highscore persistence to simulation events
 sim.events.subscribe((evt) => {
   if (evt.type === 'new_highscore') saveHighScore(evt.payload.highScore);
+  sound.handleSimEvent(evt, sim.plane?.pos || null);
 });
 
 input.onQuickKey = (action) => {
   if (action === 'close_settings') {
     settingsUI.close();
-  } else if (action === 'esc' && (appState === 'playing' || appState === 'vs')) {
-    returnToMenu();
-  } else if (action === 'start' && appState === 'start') {
-    startFlight();
+  } else if (action === 'esc') {
+    if (appState === 'intro') carrierIntro.skip();
+    else if (appState === 'paused' && !settingsUI.isOpen) resumeFromPause();
+    else if (appState === 'playing' || appState === 'vs') openPause();
+  } else if (action === 'start') {
+    if (appState === 'intro') carrierIntro.skip();
+    else if (appState === 'start') startFlight();
   } else if (action === 'restart' && appState === 'gameover') {
     startFlight();
   }
 };
+
+// Also allow Escape/Enter/Space to pause/resume cleanly even when input.active is false (paused/intro)
+window.addEventListener('keydown', (e) => {
+  if (settingsUI.isOpen || settingsUI.editingLayout) return;
+  if (e.code === 'Escape' && !e.repeat) {
+    if (appState === 'paused') resumeFromPause();
+    else if (appState === 'intro') carrierIntro.skip();
+  } else if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat && appState === 'intro') {
+    e.preventDefault();
+    carrierIntro.skip();
+  }
+});
 
 function onResize() {
   const w = window.innerWidth;
@@ -185,6 +337,14 @@ function stepMenuFlyover(dt, t) {
 let lastTime = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
+  try {
+    loopInner(now);
+  } catch (err) {
+    console.error('[HyperFlightWEB loop error]', err);
+  }
+}
+
+function loopInner(now) {
   const dt = Math.min(SIM.MAX_DT, Math.max(0.001, (now - lastTime) / 1000));
   lastTime = now;
 
@@ -192,8 +352,25 @@ function loop(now) {
   gamepadNav.tick(dt);
 
   if (appState === 'start') {
+    sound.updateFlightLoop({ active: false });
     stepMenuFlyover(dt, now * 0.001);
     renderer.render(sim);
+    return;
+  }
+
+  if (appState === 'intro') {
+    sound.updateFlightLoop({ active: false });
+    carrierIntro.update(dt, sim);
+    return;
+  }
+
+  if (appState === 'paused') {
+    sound.updateFlightLoop({ active: false });
+    if (pausedFrom === 'vs' && vsClient.latestState) {
+      renderer.renderVS(vsClient.latestState, vsClient.playerId, sim.clouds);
+    } else {
+      renderer.render(sim);
+    }
     return;
   }
 
@@ -210,7 +387,15 @@ function loop(now) {
       renderer.renderVS(state, vsClient.playerId, sim.clouds);
       const me = state.players.find((p) => p.id === vsClient.playerId);
       if (me) {
-        // Reuse main cockpit HUD cleanly for VS flight instruments!
+        sound.updateFlightLoop({
+          active: me.alive,
+          speed: me.speed,
+          boosting: me.boosting,
+          cobra: me.trick === 'cobra',
+          samThreat: (state.enemySams || []).some((s) => !s.distracted),
+          locking: me.lockEnabled && !me.lockedTargetId,
+          locked: Boolean(me.lockEnabled && me.lockedTargetId),
+        });
         hud.update({
           ...sim,
           timeElapsed: state.t,
@@ -241,6 +426,7 @@ function loop(now) {
 
   if (appState === 'playing') {
     if (settingsUI.isOpen || settingsUI.editingLayout) {
+      sound.updateFlightLoop({ active: false });
       renderer.render(sim);
       return;
     }
@@ -249,9 +435,27 @@ function loop(now) {
     renderer.render(sim);
     hud.update(sim, renderer);
 
+    const p = sim.plane;
+    const bDist = sim.boss
+      ? Math.hypot(sim.boss.pos[0] - p.pos[0], sim.boss.pos[1] - p.pos[1], sim.boss.pos[2] - p.pos[2])
+      : 999;
+    sound.updateFlightLoop({
+      active: !sim.photoMode && !sim.gameOver,
+      speed: p.speed,
+      boosting: p.boosting,
+      braking: p.braking,
+      cobra: p.trick === 'cobra',
+      bossKind: sim.boss?.kind || null,
+      bossDist: bDist,
+      samThreat: sim.enemySams.some((s) => s.alive && !s.distracted),
+      locking: p.lockEnabled && !p.lockedTargetId,
+      locked: Boolean(p.lockEnabled && p.lockedTargetId && p.lockTimer >= 0.45),
+    });
+
     if (sim.gameOver) {
       appState = 'gameover';
       input.active = false;
+      sound.updateFlightLoop({ active: false });
       saveHighScore(sim.highScore);
       hud.showScreen('gameover', sim);
     }
@@ -259,6 +463,7 @@ function loop(now) {
   }
 
   sim.timeElapsed += dt;
+  sound.updateFlightLoop({ active: false });
   renderer.render(sim);
 }
 

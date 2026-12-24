@@ -27,9 +27,10 @@ function stepDecimals(stepVal) {
 }
 
 export class GamepadMenuNavigator {
-  constructor(inputMgr, { onBack }) {
+  constructor(inputMgr, { onBack, sound = null }) {
     this.input = inputMgr;
     this.onBack = onBack;
+    this.sound = sound;
     this.focusedEl = null;
     this.prevBtns = [];
     this.repeatTimer = 0;
@@ -47,11 +48,13 @@ export class GamepadMenuNavigator {
   getActiveContainer() {
     const order = [
       'settings-modal',
+      'pause-screen',
       'vs-end-screen',
       'vs-modal',
       'game-over-screen',
       'start-screen',
       'layout-edit-bar',
+      'carrier-intro-hud',
       'photo-hud',
     ];
     for (const id of order) {
@@ -183,6 +186,7 @@ export class GamepadMenuNavigator {
 
     if (best) {
       this.setFocus(best);
+      this.sound?.uiNav?.();
     }
   }
 
@@ -193,6 +197,7 @@ export class GamepadMenuNavigator {
     const activeIdx = tabs.findIndex((t) => t.classList.contains('active'));
     const nextIdx = ((activeIdx === -1 ? 0 : activeIdx) + delta + tabs.length) % tabs.length;
     tabs[nextIdx].click();
+    this.sound?.uiTab?.();
     setTimeout(() => this.ensureFocus(container), 0);
     return true;
   }
@@ -243,6 +248,16 @@ export class GamepadMenuNavigator {
     const anyInput = btns.some(Boolean) || Math.abs(gp.axes[0] || 0) > 0.5 || Math.abs(gp.axes[1] || 0) > 0.5;
     if (anyInput) this.ensureFocus(container);
 
+    // Carrier Intro: any face/start button skips intro cleanly
+    if (container.id === 'carrier-intro-hud') {
+      if (pressed(0) || pressed(1) || pressed(9)) {
+        this.syncInputButtons(btns);
+        document.getElementById('btn-skip-intro')?.click();
+      }
+      this.prevBtns = btns;
+      return;
+    }
+
     // Direction from D-Pad or Left Stick
     let dir = null;
     const lx = gp.axes[0] || 0;
@@ -280,6 +295,7 @@ export class GamepadMenuNavigator {
         el.focus();
       } else {
         this.syncInputButtons(btns);
+        this.sound?.uiClick?.();
         el.click();
         setTimeout(() => {
           const nextC = this.getActiveContainer();
@@ -288,7 +304,7 @@ export class GamepadMenuNavigator {
       }
     }
 
-    // START / MENU button (btn 9): launch/restart on main screens, or back inside modals
+    // START / MENU button (btn 9): launch/restart/resume on main screens, or back inside modals
     if (pressed(9)) {
       if (container.id === 'start-screen') {
         this.syncInputButtons(btns);
@@ -296,8 +312,12 @@ export class GamepadMenuNavigator {
       } else if (container.id === 'game-over-screen') {
         this.syncInputButtons(btns);
         document.getElementById('btn-restart')?.click();
+      } else if (container.id === 'pause-screen') {
+        this.syncInputButtons(btns);
+        document.getElementById('btn-pause-resume')?.click();
       } else if (this.onBack) {
         this.syncInputButtons(btns);
+        this.sound?.uiBack?.();
         this.onBack(container.id);
       }
     }
@@ -305,6 +325,7 @@ export class GamepadMenuNavigator {
     // B button closes current modal / goes back
     if (pressed(1) && this.onBack) {
       this.syncInputButtons(btns);
+      this.sound?.uiBack?.();
       this.onBack(container.id);
     }
 

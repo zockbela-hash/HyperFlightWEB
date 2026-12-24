@@ -44,11 +44,11 @@
                 </div>
               </div>
               <div class="hud-stat">
-                <span class="hud-label">Ziel [T]</span>
+                <span class="hud-label" id="lbl-lock-hint">Ziel [T]</span>
                 <span class="hud-value" id="hud-lock">AUS</span>
               </div>
               <div class="hud-stat">
-                <span class="hud-label">Flares [G]</span>
+                <span class="hud-label" id="lbl-flare-hint">Flares [G]</span>
                 <span class="hud-value emerald" id="hud-flares">BEREIT</span>
               </div>
               <div class="hud-stat">
@@ -70,6 +70,10 @@
             <button id="hud-mode-btn" class="cockpit-switch-btn" type="button">
               <span class="switch-led on"></span>
               <span id="hud-mode-label">MODUS: Maus + Tastatur</span>
+            </button>
+            <button id="hud-pause-btn" class="cockpit-switch-btn" type="button">
+              <span class="switch-led cyan"></span>
+              <span>PAUSE</span>
             </button>
             <button id="hud-setup-btn" class="cockpit-switch-btn" type="button">
               <span class="switch-led amber"></span>
@@ -113,6 +117,8 @@
         <div id="flash-msg" class="alert-banner flash hidden"></div>
       </div>
 
+      <div id="chase-cursor" class="hidden"></div>
+
       <div id="reticle">
         <div class="ring"></div>
         <div class="tick t"></div>
@@ -131,6 +137,17 @@
       <div class="cockpit-strip-footer hud-footer" id="hud-footer"></div>
     </div>
 
+    <!-- Carrier Launch Intro Overlay -->
+    <div id="carrier-intro-hud" class="hidden">
+      <div class="carrier-banner">
+        <strong>USS HYPERION // KATAPULT 1</strong>
+        <span id="carrier-status-text">TRIEBWERKE HOCHFAHREN…</span>
+      </div>
+      <button id="btn-skip-intro" class="cp-key primary carrier-skip-btn" type="button">
+        <span class="btn-led amber"></span><span id="lbl-skip-intro">ÜBERSPRINGEN [LEERTASTE]</span>
+      </button>
+    </div>
+
     <!-- Photo Mode — Recon Pod Camera Strip -->
     <div id="photo-hud" class="hidden">
       <div class="cockpit-bezel photo-top" id="photo-top">
@@ -139,15 +156,15 @@
           <span class="switch-led cyan"></span>
           <strong style="color:#38bdf8;">RECON CAM · PAUSE</strong>
           <span id="photo-info">DISTANZ 9.5m</span>
-          <span class="photo-hint">ZIEHEN: DREHEN · PINCH / E·Q: ZOOM</span>
+          <span class="photo-hint" id="photo-hint-text">ZIEHEN: DREHEN · PINCH / E·Q: ZOOM</span>
         </div>
       </div>
       <div class="cockpit-bezel photo-actions" id="photo-actions">
-        <button id="photo-btn-zin" class="cp-key" type="button"><span class="btn-led cyan"></span>ZOOM + [E]</button>
-        <button id="photo-btn-zout" class="cp-key" type="button"><span class="btn-led cyan"></span>ZOOM − [Q]</button>
+        <button id="photo-btn-zin" class="cp-key" type="button"><span class="btn-led cyan"></span><span id="lbl-photo-zin">ZOOM + [E]</span></button>
+        <button id="photo-btn-zout" class="cp-key" type="button"><span class="btn-led cyan"></span><span id="lbl-photo-zout">ZOOM − [Q]</span></button>
         <button id="photo-btn-shot" class="cp-key primary" type="button"><span class="btn-led cyan"></span>AUSLÖSER · PNG</button>
-        <button id="photo-btn-hud" class="cp-key" type="button"><span class="btn-led amber"></span>HUD [H]</button>
-        <button id="photo-btn-exit" class="cp-key danger" type="button"><span class="btn-led red"></span>ZURÜCK [P]</button>
+        <button id="photo-btn-hud" class="cp-key" type="button"><span class="btn-led amber"></span><span id="lbl-photo-hud">HUD [H]</span></button>
+        <button id="photo-btn-exit" class="cp-key danger" type="button"><span class="btn-led red"></span><span id="lbl-photo-exit">ZURÜCK [P]</span></button>
       </div>
     </div>
 
@@ -231,7 +248,27 @@
             <span class="ann-lamp cyan">CONFIG // FCS</span>
             <span class="ann-lamp amber">REMAP</span>
           </div>
-          <button id="btn-settings-reset" class="cp-key" type="button" style="padding:5px 10px;font-size:10px;"><span class="btn-led amber"></span>STANDARD</button>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button id="btn-settings-fullscreen" class="cp-key" type="button" style="padding:5px 10px;font-size:10px;"><span class="btn-led cyan"></span>VOLLBILD</button>
+            <button id="btn-settings-reset" class="cp-key" type="button" style="padding:5px 10px;font-size:10px;"><span class="btn-led amber"></span>STANDARD</button>
+          </div>
+        </div>
+
+        <div class="global-prefs-bar">
+          <label>
+            <span>TON</span>
+            <input id="st-master-vol" type="range" min="0" max="1" step="0.05" value="0.7" />
+            <strong id="st-master-vol-val">70%</strong>
+          </label>
+          <label><input id="st-muted" type="checkbox" /><span>STUMM</span></label>
+          <label>
+            <span>STEUERSTIL</span>
+            <select id="st-flight-style">
+              <option value="classic">Klassisch</option>
+              <option value="chase">Verfolgend (Arcade)</option>
+            </select>
+          </label>
+          <label><input id="st-carrier-intro" type="checkbox" checked /><span>Träger-Start</span></label>
         </div>
 
         <div class="st-tabs">
@@ -349,9 +386,12 @@
           <div class="annunciators">
             <span class="ann-lamp green">PWR OK</span>
             <span class="ann-lamp cyan">AVIONICS</span>
-            <span class="ann-lamp amber">MFD-01</span>
+            <span class="version-badge">v1.0.3</span>
           </div>
-          <span id="start-highscore" class="highscore-inline">REC 000000</span>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <button id="btn-fullscreen-menu" class="cp-key" type="button" style="padding:4px 10px;font-size:10px;"><span class="btn-led cyan"></span>VOLLBILD</button>
+            <span id="start-highscore" class="highscore-inline">REC 000000</span>
+          </div>
         </div>
 
         <div class="mfd-bevel-frame">
@@ -387,6 +427,11 @@
                   <span class="toggle-well"><span class="toggle-nub"></span></span>
                   <span class="mode-pill-text"><strong>Controller</strong><small>STEAM DECK</small></span>
                 </button>
+              </div>
+              <div class="style-toggle-row">
+                <span>LENKSTIL:</span>
+                <button type="button" class="style-pill active" data-style="classic">Klassisch</button>
+                <button type="button" class="style-pill" data-style="chase">Verfolgend (Arcade)</button>
               </div>
               <div class="gp-nav-hint">
                 <span><b>D-PAD / STICK</b> NAVIGIEREN</span>
@@ -601,6 +646,37 @@
       </div>
     </section>
 
+    <!-- Pause Screen — Freezes Single-Player without resetting progress -->
+    <section id="pause-screen" class="overlay-screen hidden" style="z-index:39;">
+      <div class="cockpit-console menu-panel" style="max-width:480px;">
+        <span class="rivet tl big"></span><span class="rivet tr big"></span><span class="rivet bl big"></span><span class="rivet br big"></span>
+        <div class="console-header-strip">
+          <div class="annunciators">
+            <span class="ann-lamp amber">PAUSE</span>
+            <span class="ann-lamp cyan">HOLD</span>
+          </div>
+          <span class="version-badge">v1.0.3</span>
+        </div>
+        <div class="mfd-bevel-frame">
+          <div class="mfd-screen main-mfd" style="text-align:center;">
+            <div class="mfd-kicker" id="pause-subtitle">EINSATZ ANGEHALTEN</div>
+            <h1 class="brand-title" style="font-size:34px;margin:4px 0 8px;">PAUSE</h1>
+            <div class="pause-actions">
+              <button id="btn-pause-resume" class="btn-launch" type="button">
+                <span class="launch-led"></span>
+                <span>WEITERFLIEGEN</span>
+                <span class="launch-sub" id="lbl-pause-resume-hint">ESC / START</span>
+              </button>
+              <button id="btn-pause-settings" class="cp-key primary" type="button"><span class="btn-led cyan"></span>EINSTELLUNGEN (SETUP)</button>
+              <button id="btn-pause-fullscreen" class="cp-key" type="button"><span class="btn-led cyan"></span>VOLLBILD AN/AUS</button>
+              <button id="btn-pause-restart" class="cp-key" type="button"><span class="btn-led amber"></span>NEUSTART</button>
+              <button id="btn-pause-menu" class="cp-key danger" type="button"><span class="btn-led red"></span>HAUPTMENÜ</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Game Over Screen — Black-Box Flight Recorder Debrief -->
     <section id="game-over-screen" class="overlay-screen hidden">
       <div class="cockpit-console menu-panel danger">
@@ -645,7 +721,7 @@
           <div class="hazard-guard">
             <button id="btn-restart" class="btn-launch" type="button">
               <span class="launch-led"></span>
-              <span>NOCHMAL ABHEBEN [R]</span>
+              <span id="lbl-restart-hint">NOCHMAL ABHEBEN [R]</span>
               <span class="launch-sub">RE-ENGAGE</span>
             </button>
           </div>

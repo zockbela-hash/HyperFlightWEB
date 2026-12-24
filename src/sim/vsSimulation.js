@@ -483,11 +483,29 @@ export class VSSimulation {
       }
     }
 
+    p.controlStyle = inp.flightControlStyle === 'chase' ? 'chase' : 'classic';
     if (p.trick === null) {
-      if (inp.useDirectAim) {
+      if (p.controlStyle === 'chase') {
+        if (inp.useDirectAim) {
+          const b = 1.0 - Math.exp(-18.0 * dt);
+          p.chaseX = (p.chaseX || 0) + (clamp(inp.aimX || 0, -0.95, 0.95) - (p.chaseX || 0)) * b;
+          p.chaseY = (p.chaseY || 0) + (clamp(inp.aimY || 0, -0.88, 0.88) - (p.chaseY || 0)) * b;
+        } else {
+          const inX = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+          const rawY = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
+          const inY = inp.kbInvertY ? -rawY : rawY;
+          const spd = PLAYER.RETICLE_SPEED * (inp.reticleSpeedScale || 1.0) * 0.9;
+          p.chaseX = clamp((p.chaseX || 0) + inX * spd * dt, -0.95, 0.95);
+          p.chaseY = clamp((p.chaseY || 0) + inY * spd * dt, -0.88, 0.88);
+        }
+        p.retX = clamp(p.chaseX * 0.52, -0.9, 0.9);
+        p.retY = clamp(p.chaseY * 0.52, -0.82, 0.82);
+      } else if (inp.useDirectAim) {
         const b = 1.0 - Math.exp(-16.0 * dt);
         p.retX += (clamp(inp.aimX || 0, -1, 1) - p.retX) * b;
         p.retY += (clamp(inp.aimY || 0, -1, 1) - p.retY) * b;
+        p.chaseX = p.retX;
+        p.chaseY = p.retY;
       } else {
         const inX = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
         const rawY = (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
@@ -497,6 +515,8 @@ export class VSSimulation {
         else p.retX *= Math.exp(-PLAYER.RETICLE_RETURN_RATE * dt);
         if (inY !== 0) p.retY = clamp(p.retY + inY * spd * dt, -1, 1);
         else p.retY *= Math.exp(-PLAYER.RETICLE_RETURN_RATE * dt);
+        p.chaseX = p.retX;
+        p.chaseY = p.retY;
       }
       if (inp.rollL) {
         p.up = rotateAxis(p.up, p.fwd, 2.8 * dt);
@@ -512,6 +532,8 @@ export class VSSimulation {
         p.up = vCross(p.fwd, p.right);
         p.retX = 0;
         p.retY = 0;
+        p.chaseX = 0;
+        p.chaseY = 0;
       }
     }
 
@@ -523,16 +545,20 @@ export class VSSimulation {
       p.speed += (targetSpd - p.speed) * Math.min(1, 5.0 * dt);
     }
 
-    // Weapons
+    // Weapons (Autocannon bullets with muzzle flash)
+    if (p.muzzleFlashTimer > 0) p.muzzleFlashTimer = Math.max(0, p.muzzleFlashTimer - dt);
     if (inp.shoot && p.shootCd <= 0) {
       const aimDir = p.trick !== null ? p.fwd : this.getAimDir(pState);
-      const aimTarget = vAdd(p.pos, vMul(aimDir, 85.0));
-      const boltSpeed = p.speed + 195.0;
-      const lGun = vAdd(p.pos, vMul(p.right, -1.4));
-      const rGun = vAdd(p.pos, vMul(p.right, 1.4));
-      this.projectiles.push(createProjectile(pState.id, lGun, vMul(vNorm(vSub(aimTarget, lGun)), boltSpeed), 2.1));
-      this.projectiles.push(createProjectile(pState.id, rGun, vMul(vNorm(vSub(aimTarget, rGun)), boltSpeed), 2.1));
-      p.shootCd = PLAYER.SHOOT_CD;
+      const aimTarget = vAdd(p.pos, vMul(aimDir, 90.0));
+      const boltSpeed = p.speed + 205.0;
+      for (const side of [-1.45, 1.45]) {
+        const muzzle = vAdd(vAdd(p.pos, vMul(p.right, side)), vMul(p.fwd, 1.85));
+        this.projectiles.push(
+          createProjectile(pState.id, muzzle, vMul(vNorm(vSub(aimTarget, muzzle)), boltSpeed), 2.1, 'player_bullet'),
+        );
+      }
+      p.muzzleFlashTimer = 0.075;
+      p.shootCd = Math.max(0.085, PLAYER.SHOOT_CD * 0.85);
     }
 
     if (inp.toggleLock && !pState.prevToggleLock) {
@@ -606,26 +632,47 @@ export class VSSimulation {
         const holding = Boolean(inp.down || inp.cobraHold);
         if (!p.cobraRecovering) {
           if (holding || p.trickTimer < 0.55) {
-            const targetAng = 1.88 - Math.max(0, (16 - p.speed) / 16) * 0.75;
-            p.cobraAngle += (targetAng - p.cobraAngle) * Math.min(1, 10 * dt);
+            const pitchIn = inp.useDirectAim
+              ? (Math.abs(inp.aimY || 0) > 0.14 ? clamp(inp.aimY, -1, 1) : 0)
+              : ((inp.up ? 1 : 0) - (inp.down ? 0.35 : 0));
+            const targetAng = clamp((1.65 - Math.max(0, (16 - p.speed) / 16) * 0.75) + pitchIn * 0.65, 0.35, 2.35);
+            p.cobraAngle += (targetAng - p.cobraAngle) * Math.min(1, 9 * dt);
             p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - (!inp.boost ? 16 : 9.5) * dt);
-            p.fwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
-            p.up = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
-            p.right = [...p.trickBaseRight];
+
+            const steer = inp.useDirectAim
+              ? (Math.abs(inp.aimX || 0) > 0.14 ? clamp(inp.aimX, -1, 1) : 0)
+              : ((inp.right ? 1 : 0) - (inp.left ? 1 : 0));
+            if (steer !== 0) {
+              p.trickBaseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseUp, steer * 1.95 * dt);
+              p.trickBaseRight = rotateAxis(p.trickBaseRight, p.trickBaseUp, steer * 1.95 * dt);
+            }
+            const rollIn = (inp.rollL ? 1 : 0) - (inp.rollR ? 1 : 0);
+            if (rollIn !== 0) p.cobraRoll = (p.cobraRoll || 0) + rollIn * 3.1 * dt;
+            else p.cobraRoll = (p.cobraRoll || 0) * Math.exp(-3.2 * dt);
+
+            const baseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
+            const baseUp = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
+            p.fwd = baseFwd;
+            p.up = rotateAxis(baseUp, baseFwd, p.cobraRoll);
+            p.right = rotateAxis(p.trickBaseRight, baseFwd, p.cobraRoll);
             p.sinkVel = Math.min(26, p.sinkVel + (1 - Math.min(1, p.speed / 28)) * 19 * dt);
             p.pos = vAdd(p.pos, vMul(vSub(vMul(p.driftVec, p.speed), [0, p.sinkVel, 0]), dt));
           } else p.cobraRecovering = true;
         } else {
           p.cobraAngle = Math.max(0, p.cobraAngle - 6.2 * dt);
-          p.fwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
-          p.up = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
-          p.right = [...p.trickBaseRight];
+          p.cobraRoll = (p.cobraRoll || 0) * Math.exp(-8 * dt);
+          const baseFwd = rotateAxis(p.trickBaseFwd, p.trickBaseRight, -p.cobraAngle);
+          const baseUp = rotateAxis(p.trickBaseUp, p.trickBaseRight, -p.cobraAngle);
+          p.fwd = baseFwd;
+          p.up = rotateAxis(baseUp, baseFwd, p.cobraRoll);
+          p.right = rotateAxis(p.trickBaseRight, baseFwd, p.cobraRoll);
           p.sinkVel *= Math.exp(-6 * dt);
           p.pos = vAdd(p.pos, vMul(vSub(vMul(p.driftVec, p.speed), [0, p.sinkVel, 0]), dt));
           if (p.cobraAngle <= 0.02) {
             p.fwd = [...p.trickBaseFwd];
             p.up = [...p.trickBaseUp];
             p.right = [...p.trickBaseRight];
+            p.cobraRoll = 0;
             p.sinkVel = 0;
             p.trick = null;
           }
@@ -655,16 +702,30 @@ export class VSSimulation {
       const aimDir = this.getAimDir(pState);
       const localX = vDot(aimDir, p.right);
       const localY = vDot(aimDir, p.up);
-      p.fwd = rotateAxis(p.fwd, p.right, -localY * 4.8 * dt);
-      p.up = rotateAxis(p.up, p.right, -localY * 4.8 * dt);
-      p.fwd = rotateAxis(p.fwd, p.up, localX * 3.8 * dt);
-      p.right = rotateAxis(p.right, p.up, localX * 3.8 * dt);
-
-      if (!inp.rollL && !inp.rollR && Math.abs(p.retY) <= 0.25 && Math.abs(p.fwd[1]) < 0.88) {
-        const horizR = vNorm(vCross([0, 1, 0], p.fwd));
-        const horizU = vCross(p.fwd, horizR);
-        const bank = p.retX * 0.85;
-        p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-4.5 * dt)));
+      if (p.controlStyle === 'chase') {
+        const pr = clamp(localY * 5.2, -3.2, 3.2);
+        const yr = clamp(localX * 4.4, -2.8, 2.8);
+        p.fwd = rotateAxis(p.fwd, p.right, -pr * dt);
+        p.up = rotateAxis(p.up, p.right, -pr * dt);
+        p.fwd = rotateAxis(p.fwd, p.up, yr * dt);
+        p.right = rotateAxis(p.right, p.up, yr * dt);
+        if (!inp.rollL && !inp.rollR && Math.abs(p.fwd[1]) < 0.88) {
+          const horizR = vNorm(vCross([0, 1, 0], p.fwd));
+          const horizU = vCross(p.fwd, horizR);
+          const bank = clamp((p.chaseX || 0) * 1.15, -1.05, 1.05);
+          p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-5.5 * dt)));
+        }
+      } else {
+        p.fwd = rotateAxis(p.fwd, p.right, -localY * 4.8 * dt);
+        p.up = rotateAxis(p.up, p.right, -localY * 4.8 * dt);
+        p.fwd = rotateAxis(p.fwd, p.up, localX * 3.8 * dt);
+        p.right = rotateAxis(p.right, p.up, localX * 3.8 * dt);
+        if (!inp.rollL && !inp.rollR && Math.abs(p.retY) <= 0.25 && Math.abs(p.fwd[1]) < 0.88) {
+          const horizR = vNorm(vCross([0, 1, 0], p.fwd));
+          const horizU = vCross(p.fwd, horizR);
+          const bank = p.retX * 0.85;
+          p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-4.5 * dt)));
+        }
       }
       orthonormalize(p);
 
@@ -997,11 +1058,15 @@ export class VSSimulation {
         invuln: r2(ps.plane.invuln),
         dodgeInvuln: r2(ps.plane.dodgeInvuln),
         boosting: ps.plane.boosting,
+        muzzleFlashTimer: r2(ps.plane.muzzleFlashTimer || 0),
         lockEnabled: ps.plane.lockEnabled,
         lockedTargetId: ps.plane.lockedTargetId,
         lockTimer: r2(ps.plane.lockTimer),
         retX: r2(ps.plane.retX),
         retY: r2(ps.plane.retY),
+        chaseX: r2(ps.plane.chaseX || ps.plane.retX),
+        chaseY: r2(ps.plane.chaseY || ps.plane.retY),
+        controlStyle: ps.plane.controlStyle || 'classic',
         trick: ps.plane.trick,
         camPos: rv(ps.camPos),
         camFwd: rv(ps.camFwd),
@@ -1021,6 +1086,7 @@ export class VSSimulation {
       projectiles: this.projectiles.map((pr) => ({
         id: pr.id,
         owner: pr.owner,
+        style: pr.style || (pr.owner === 'ai' ? 'enemy_plane' : 'player_bullet'),
         pos: rv(pr.pos),
         vel: rv(pr.vel),
       })),
