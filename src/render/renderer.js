@@ -532,7 +532,7 @@ export class GameRenderer {
     });
 
     // Update explosions only (particles kept light over network)
-    this.fx.update({ particles: [], explosions: state.explosions || [], mushroomClouds: [] });
+    this.fx.update({ particles: [], explosions: state.explosions || [], mushroomClouds: [], waterPlumes: [] });
     // Restore local player visibility after syncEntities touched it
     this.playerMesh.visible = me.alive && !(me.invuln > 0 && Math.floor(state.t * 12) % 2 === 0);
 

@@ -29,6 +29,7 @@ import {
   createParticle,
   createPlane,
   createProjectile,
+  createWaterPlume,
   createZeppelinBoss,
   resetEntityIds,
 } from './entities.js';
@@ -83,6 +84,7 @@ export class GameSimulation {
     this.flares = [];
     this.explosions = [];
     this.mushroomClouds = [];
+    this.waterPlumes = [];
     this.particles = [];
     this.clouds = [];
     for (let i = 0; i < WORLD.CLOUD_COUNT; i++) {
@@ -245,6 +247,17 @@ export class GameSimulation {
 
   spawnShipDestructionFx(ship) {
     this.spawnWaterSplash(ship.pos, false, true);
+    this.waterPlumes.push(createWaterPlume(ship.pos, 1.55, 3.0));
+    for (let i = 0; i < 20; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spdH = randRange(1.5, 11.0);
+      this.addParticle(
+        [ship.pos[0] + randRange(-3.5, 3.5), randRange(1.0, 6.0), ship.pos[2] + randRange(-3.5, 3.5)],
+        [Math.cos(ang) * spdH, randRange(24.0, 44.0), Math.sin(ang) * spdH],
+        'splash',
+        randRange(0.95, 1.75),
+      );
+    }
     for (const u of [-8.0, 0.0, 8.0]) {
       const epos = vAdd(ship.pos, vMul(ship.fwd, u));
       this.spawnExplosionFx([epos[0], epos[1] + randRange(1.5, 4.5), epos[2]], 2.4, 1.05);
@@ -894,6 +907,16 @@ export class GameSimulation {
           }
         }
 
+        // Keep persistent chase target circle aligned with nose during/after drift
+        const df = vNorm(p.fwd);
+        p.chaseDir = [...df];
+        p.chaseYaw = Math.atan2(df[0], df[2]);
+        p.chasePitch = Math.asin(clamp(df[1], -0.92, 0.92));
+        p.chaseX = 0.0;
+        p.chaseY = 0.0;
+        p.retX = 0.0;
+        p.retY = 0.0;
+
         const camTargetFwd = vNorm(vLerp(p.driftVec, p.fwd, 0.45));
         const camLerp = 1.0 - Math.exp(-7.5 * dt);
         this.camFwd = vNorm(vLerp(this.camFwd, camTargetFwd, camLerp));
@@ -916,6 +939,15 @@ export class GameSimulation {
         }
 
         p.pos = vAdd(p.pos, vMul(p.fwd, p.speed * 0.72 * dt));
+        // Rotate persistent chase target circle 180° with the aircraft so it never snaps back!
+        const tf = vNorm(p.fwd);
+        p.chaseDir = [...tf];
+        p.chaseYaw = Math.atan2(tf[0], tf[2]);
+        p.chasePitch = Math.asin(clamp(tf[1], -0.92, 0.92));
+        p.chaseX = 0.0;
+        p.chaseY = 0.0;
+        p.retX = 0.0;
+        p.retY = 0.0;
         const camLerp = 1.0 - Math.exp(-15.0 * dt);
         this.camFwd = vNorm(vLerp(this.camFwd, p.fwd, camLerp));
         this.camUp = vNorm(vLerp(this.camUp, p.up, camLerp));
@@ -1295,6 +1327,17 @@ export class GameSimulation {
             const surf = getSurfaceType(impactP[0], impactP[2]);
             if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
               this.spawnWaterSplash(impactP, true, false);
+              this.waterPlumes.push(createWaterPlume(impactP, 0.72, 1.9));
+              for (let k = 0; k < 10; k++) {
+                const ang = randRange(0, Math.PI * 2);
+                const spdH = randRange(1.0, 7.5);
+                this.addParticle(
+                  [impactP[0] + randRange(-1.5, 1.5), randRange(0.8, 3.0), impactP[2] + randRange(-1.5, 1.5)],
+                  [Math.cos(ang) * spdH, randRange(14.0, 26.0), Math.sin(ang) * spdH],
+                  'splash',
+                  randRange(0.65, 1.2),
+                );
+              }
             } else {
               this.spawnLandImpact(impactP, true);
             }
@@ -1716,6 +1759,24 @@ export class GameSimulation {
     }
     this.mushroomClouds = this.mushroomClouds.filter((mc) => mc.timer > 0);
 
+    for (const wp of this.waterPlumes) {
+      wp.timer -= dt;
+      const prog = 1.0 - wp.timer / Math.max(0.01, wp.maxTimer);
+      if (prog < 0.72 && Math.random() < (wp.scale > 1.0 ? 0.85 : 0.45)) {
+        const ang = randRange(0, Math.PI * 2);
+        const sc = wp.scale || 1.0;
+        const r = randRange(0.5, 4.2) * sc;
+        const y = randRange(2.0, 20.0 * Math.min(1.0, prog * 2.0)) * sc;
+        this.addParticle(
+          [wp.pos[0] + Math.cos(ang) * r, y, wp.pos[2] + Math.sin(ang) * r],
+          [Math.cos(ang) * randRange(2.0, 9.0) * sc, randRange(6.0, 18.0) * sc, Math.sin(ang) * randRange(2.0, 9.0) * sc],
+          'splash',
+          randRange(0.55, 1.15),
+        );
+      }
+    }
+    this.waterPlumes = this.waterPlumes.filter((wp) => wp.timer > 0);
+
     for (const pt of this.particles) {
       pt.life -= dt;
       if (pt.kind === 'splash' || pt.kind === 'dirt' || pt.kind === 'debris') {
@@ -1797,6 +1858,7 @@ export class GameSimulation {
       missiles: this.missiles,
       enemySams: this.enemySams,
       flares: this.flares,
+      waterPlumes: this.waterPlumes,
     };
   }
 }

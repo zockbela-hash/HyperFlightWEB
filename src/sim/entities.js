@@ -278,6 +278,16 @@ export function createMushroomCloud(pos) {
   };
 }
 
+export function createWaterPlume(pos, scale = 1.0, duration = 2.6) {
+  return {
+    id: nextId(),
+    pos: [pos[0], 0.0, pos[2]],
+    scale,
+    timer: duration,
+    maxTimer: duration,
+  };
+}
+
 export function createParticle(pos, vel, kind, life = 0.7) {
   return {
     id: nextId(),

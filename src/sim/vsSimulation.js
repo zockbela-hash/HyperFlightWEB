@@ -704,6 +704,15 @@ export class VSSimulation {
             p.trick = null;
           }
         }
+        // Keep persistent chase target circle aligned with nose during/after drift
+        const df = vNorm(p.fwd);
+        p.chaseDir = [...df];
+        p.chaseYaw = Math.atan2(df[0], df[2]);
+        p.chasePitch = Math.asin(clamp(df[1], -0.92, 0.92));
+        p.chaseX = 0;
+        p.chaseY = 0;
+        p.retX = 0;
+        p.retY = 0;
         pState.camFwd = vNorm(vLerp(pState.camFwd, vNorm(vLerp(p.driftVec, p.fwd, 0.45)), 1 - Math.exp(-7.5 * dt)));
         pState.camUp = vNorm(vLerp(pState.camUp, p.trickBaseUp, 1 - Math.exp(-7.5 * dt)));
       } else if (p.trick === 'turn180') {
@@ -720,6 +729,15 @@ export class VSSimulation {
           p.right = rotateAxis(p.trickBaseRight, p.fwd, -beta);
         }
         p.pos = vAdd(p.pos, vMul(p.fwd, p.speed * 0.72 * dt));
+        // Rotate persistent chase target circle 180° with the aircraft so it never snaps back!
+        const tf = vNorm(p.fwd);
+        p.chaseDir = [...tf];
+        p.chaseYaw = Math.atan2(tf[0], tf[2]);
+        p.chasePitch = Math.asin(clamp(tf[1], -0.92, 0.92));
+        p.chaseX = 0;
+        p.chaseY = 0;
+        p.retX = 0;
+        p.retY = 0;
         pState.camFwd = vNorm(vLerp(pState.camFwd, p.fwd, 1 - Math.exp(-15 * dt)));
         pState.camUp = vNorm(vLerp(pState.camUp, p.up, 1 - Math.exp(-15 * dt)));
         if (u >= 1) p.trick = null;

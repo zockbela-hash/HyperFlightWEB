@@ -1,4 +1,4 @@
-// HyperFlightWEB v1.0.7 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
+// HyperFlightWEB v1.0.8 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
 // Procedural Web Audio Engine, Carrier Launch Intro, Real Pause Screen, Fullscreen,
 // Renderer, InputManager, Cockpit HUD, Settings Modal, Gamepad Navigation, and PWA registration.
 

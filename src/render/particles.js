@@ -64,9 +64,19 @@ export class LowPolyFX {
     this.mcFlashGeo = new THREE.IcosahedronGeometry(1.0, 2);
     this.mcStemGeo = new THREE.CylinderGeometry(0.92, 1.22, 1.9, 8);
 
+    // Shared Water Plume (Wassersäule) geometries
+    this.plumeColGeo = new THREE.CylinderGeometry(0.46, 1.18, 1.0, 9);
+    this.plumeColGeo.translate(0, 0.5, 0);
+    this.plumeFinGeo = new THREE.ConeGeometry(0.55, 1.0, 5);
+    this.plumeFinGeo.translate(0, 0.5, 0);
+    this.plumeCrownGeo = new THREE.IcosahedronGeometry(1.0, 0);
+    this.plumeRingGeo = new THREE.RingGeometry(0.58, 1.0, 24);
+    this.plumeRingGeo.rotateX(-Math.PI / 2);
+
     this.ringMeshes = [];
     this.explosionMeshes = new Map();
     this.mushroomMeshes = new Map();
+    this.plumeMeshes = new Map();
 
     this._dummy = new THREE.Object3D();
     this._color = new THREE.Color();
@@ -387,6 +397,97 @@ export class LowPolyFX {
     }
 
     g.userData = { ring, wilsonRing, flashDome, stemParts, capParts };
+    return g;
+  }
+
+  buildWaterPlumeGroup() {
+    const g = new THREE.Group();
+
+    // Expanding double surf foam ring at sea level
+    const ringOuter = new THREE.Mesh(
+      this.plumeRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xe8fbff,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ringOuter.position.y = 0.35;
+    g.add(ringOuter);
+
+    const ringInner = new THREE.Mesh(
+      this.plumeRingGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x67e8f9,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ringInner.position.y = 0.42;
+    g.add(ringInner);
+
+    // 3 stacked tapered low-poly water shaft segments (seafoam white -> turquoise base)
+    const shaftParts = [];
+    const shaftCols = [0x38bdf8, 0xa5f3fc, 0xf0fcff];
+    for (let i = 0; i < 3; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: shaftCols[i],
+        emissive: 0xbae6fd,
+        emissiveIntensity: 0.16 + i * 0.08,
+        flatShading: true,
+        roughness: 0.32,
+        metalness: 0.05,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const m = new THREE.Mesh(this.plumeColGeo, mat);
+      g.add(m);
+      shaftParts.push({ mesh: m, mat, idx: i });
+    }
+
+    // Explosive angled base skirt jets radiating outward from impact
+    const skirtJets = [];
+    const jetCount = 6;
+    for (let i = 0; i < jetCount; i++) {
+      const ang = (i * Math.PI * 2) / jetCount + 0.25;
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0xdffaff,
+        emissive: 0x7dd3fc,
+        emissiveIntensity: 0.18,
+        flatShading: true,
+        roughness: 0.38,
+        transparent: true,
+        opacity: 0.88,
+      });
+      const m = new THREE.Mesh(this.plumeFinGeo, mat);
+      g.add(m);
+      skirtJets.push({ mesh: m, mat, ang, tilt: 0.42 + (i % 2) * 0.14 });
+    }
+
+    // Billowing faceted foam crown lobes erupting at the apex and cascading down
+    const crownParts = [];
+    for (let i = 0; i < 7; i++) {
+      const ang = (i * Math.PI * 2) / 6;
+      const isTop = i === 6;
+      const mat = new THREE.MeshStandardMaterial({
+        color: isTop ? 0xffffff : 0xe0f8ff,
+        emissive: 0xbae6fd,
+        emissiveIntensity: 0.22,
+        flatShading: true,
+        roughness: 0.45,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const m = new THREE.Mesh(this.plumeCrownGeo, mat);
+      g.add(m);
+      crownParts.push({ mesh: m, mat, ang, isTop, size: isTop ? 1.35 : 0.85 + (i % 2) * 0.25 });
+    }
+
+    g.userData = { ringOuter, ringInner, shaftParts, skirtJets, crownParts };
     return g;
   }
 
@@ -717,6 +818,72 @@ export class LowPolyFX {
       if (!activeMc.has(id)) {
         this.disposeExplosionGroup(g);
         this.mushroomMeshes.delete(id);
+      }
+    }
+
+    // Dynamic low-poly 3D Water Plumes (Wassersäulen for destroyed ships & crashing aircraft)
+    const activeWp = new Set();
+    for (const wp of (sim.waterPlumes || [])) {
+      activeWp.add(wp.id);
+      let g = this.plumeMeshes.get(wp.id);
+      if (!g) {
+        g = this.buildWaterPlumeGroup();
+        this.plumeMeshes.set(wp.id, g);
+        this.group.add(g);
+      }
+      g.position.set(wp.pos[0], 0, -wp.pos[2]);
+      const sc = wp.scale || 1.0;
+      const prog = Math.min(1, Math.max(0, 1.0 - wp.timer / Math.max(0.01, wp.maxTimer)));
+      const rise = Math.sin(Math.min(1.0, prog * 1.65) * Math.PI * 0.5);
+      const fall = prog > 0.38 ? Math.pow((prog - 0.38) / 0.62, 1.55) : 0;
+      const peakH = Math.max(1.2, 26.5 * sc * rise * (1.0 - fall * 0.68));
+      const baseR = (3.4 + prog * 2.2) * sc;
+      const fade = prog < 0.62 ? 1.0 : Math.max(0.0, 1.0 - (prog - 0.62) / 0.38);
+
+      const { ringOuter, ringInner, shaftParts, skirtJets, crownParts } = g.userData;
+      ringOuter.scale.setScalar((4.5 + prog * 24.0) * sc);
+      ringOuter.material.opacity = fade * 0.88 * (1.0 - prog * 0.35);
+      ringInner.scale.setScalar((2.4 + prog * 14.5) * sc);
+      ringInner.material.opacity = fade * 0.72 * (1.0 - prog * 0.45);
+
+      for (const sp of shaftParts) {
+        const frac = sp.idx / shaftParts.length;
+        const segY = peakH * frac * 0.76;
+        const segH = peakH * (0.44 + (sp.idx === 0 ? 0.14 : 0.06));
+        const widen = (1.0 + prog * 0.55) * (1.0 - frac * 0.32);
+        sp.mesh.position.set(0, segY, 0);
+        sp.mesh.scale.set(baseR * widen, segH, baseR * widen);
+        sp.mesh.rotation.y = prog * (sp.idx % 2 === 0 ? 0.9 : -0.75) + sp.idx * 0.8;
+        sp.mat.opacity = fade * (0.86 - sp.idx * 0.05);
+      }
+
+      for (const sj of skirtJets) {
+        const outR = (1.8 + prog * 5.2) * sc;
+        const jetH = (11.5 * sc) * Math.sin(Math.min(1, prog * 1.45) * Math.PI * 0.5) * (1.0 - fall * 0.75);
+        sj.mesh.position.set(Math.cos(sj.ang) * outR, 0.2, Math.sin(sj.ang) * outR);
+        sj.mesh.rotation.set(Math.sin(sj.ang) * sj.tilt, -sj.ang, -Math.cos(sj.ang) * sj.tilt);
+        sj.mesh.scale.set(2.3 * sc * (1.0 + prog * 0.5), Math.max(0.5, jetH), 2.3 * sc * (1.0 + prog * 0.5));
+        sj.mat.opacity = fade * 0.84;
+      }
+
+      for (const cp of crownParts) {
+        const spread = (cp.isTop ? 0.4 : (2.6 + prog * 6.8)) * sc;
+        const dropY = peakH * (cp.isTop ? 0.98 : 0.82) - fall * 7.5 * sc;
+        cp.mesh.position.set(
+          Math.cos(cp.ang + prog * 0.35) * spread,
+          Math.max(0.8, dropY),
+          Math.sin(cp.ang + prog * 0.35) * spread,
+        );
+        const lobeSc = cp.size * sc * (1.6 + rise * 2.1 + prog * 1.4);
+        cp.mesh.scale.set(lobeSc, lobeSc * 0.82, lobeSc);
+        cp.mesh.rotation.set(prog * 1.4, cp.ang + prog * 0.9, 0);
+        cp.mat.opacity = fade * 0.94;
+      }
+    }
+    for (const [id, g] of this.plumeMeshes.entries()) {
+      if (!activeWp.has(id)) {
+        this.disposeExplosionGroup(g);
+        this.plumeMeshes.delete(id);
       }
     }
 
