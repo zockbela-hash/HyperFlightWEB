@@ -1,10 +1,18 @@
-// Lightweight Service Worker enabling offline launch / PWA installability on iPad & browsers.
-const CACHE = 'hyperflightweb-v1';
+// Service Worker enabling full offline launch & PWA installability on iPad (GitHub Pages / HTTPS).
+const CACHE = 'hyperflightweb-v1.0.9';
+const PRECACHE = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './apple-touch-icon.png',
+  './icon-192.png',
+  './icon-512.png',
+];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(['./', './manifest.webmanifest']).catch(() => {})),
+    caches.open(CACHE).then((cache) => cache.addAll(PRECACHE).catch(() => {})),
   );
 });
 
@@ -32,6 +40,13 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request)),
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (event.request.mode === 'navigate') {
+          return (await caches.match('./index.html')) || caches.match('./');
+        }
+        return undefined;
+      }),
   );
 });

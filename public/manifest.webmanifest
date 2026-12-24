@@ -2,16 +2,23 @@
   "name": "HyperFlightWEB",
   "short_name": "HyperFlight",
   "description": "Facettiertes Low-Poly 3D-Luftkampfspiel — Einzelspieler & lokaler VS-Modus.",
-  "start_url": "/",
+  "start_url": "./",
+  "scope": "./",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#0b3c75",
   "theme_color": "#0b3c75",
   "icons": [
     {
-      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='24' fill='%230b3c75'/%3E%3Cpolygon points='96,24 162,146 96,120 30,146' fill='%231fd1ff'/%3E%3Cpolygon points='96,24 162,146 96,120' fill='%23bae6fd'/%3E%3C/svg%3E",
+      "src": "./icon-192.png",
       "sizes": "192x192",
-      "type": "image/svg+xml",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]
