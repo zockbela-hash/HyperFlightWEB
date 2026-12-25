@@ -60,6 +60,7 @@ export class GameHUD {
 
     this.elCompassTape = this.$('compass-tape');
     this.elCompassHdg = this.$('compass-hdg');
+    this.elCompassMarkers = this.$('compass-markers');
     this.radarCanvas = this.$('radar-canvas');
     this.radarCtx = this.radarCanvas.getContext('2d');
 
@@ -596,6 +597,34 @@ export class GameHUD {
     this.elCompassTape.textContent = tape;
     this.elCompassHdg.textContent = `${String(hdg).padStart(3, '0')}° ${card}`;
 
+    // Live bearing markers on compass (VS players + Singleplayer boss)
+    if (this.elCompassMarkers) {
+      let html = '';
+      const addMarker = (worldPos, color, glyph = '▼', title = '') => {
+        const dx = worldPos[0] - p.pos[0];
+        const dz = worldPos[2] - p.pos[2];
+        const targetDeg = ((Math.atan2(dx, dz) * 180) / Math.PI + 360) % 360;
+        let delta = targetDeg - hdg;
+        while (delta > 180) delta -= 360;
+        while (delta < -180) delta += 360;
+        if (Math.abs(delta) <= 65) {
+          const pct = 50 + (delta / 65) * 46;
+          html += `<span class="cm-dot" style="left:${pct.toFixed(1)}%;color:${color}" title="${title}">${glyph}</span>`;
+        } else if (delta < -65) {
+          html += `<span class="cm-dot" style="left:4%;color:${color}" title="${title}">◄</span>`;
+        } else {
+          html += `<span class="cm-dot" style="left:96%;color:${color}" title="${title}">►</span>`;
+        }
+      };
+      for (const rp of (sim.remotePlayers || [])) {
+        addMarker(rp.pos, rp.ally ? '#38bdf8' : '#ff4d4f', rp.ally ? '●' : '◆', rp.name || '');
+      }
+      if (sim.boss && sim.boss.alive) {
+        addMarker(sim.boss.pos, '#fde047', '◆', 'BOSS');
+      }
+      this.elCompassMarkers.innerHTML = html;
+    }
+
     // 360° Radar Canvas
     this.drawRadar(sim);
   }
@@ -691,6 +720,11 @@ export class GameHUD {
       if (e.kind === 'sam') plot(e.pos, '#fb923c', 4, 'tri');
       else if (e.kind === 'boat' || e.kind === 'bunker') plot(e.pos, '#fbbf24', 3.5, 'dot');
       else plot(e.pos, e.kind === 'ace' ? '#f472b6' : '#ff5c5c', 3.2, 'dot');
+    }
+
+    // Remote VS players (bright diamonds for enemies, cyan dots for allies!)
+    for (const rp of (sim.remotePlayers || [])) {
+      plot(rp.pos, rp.ally ? '#38bdf8' : '#ff3b3b', rp.ally ? 4.4 : 5.4, rp.ally ? 'dot' : 'diamond');
     }
 
     if (sim.boss && sim.boss.alive) {

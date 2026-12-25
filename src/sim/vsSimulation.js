@@ -180,22 +180,73 @@ export class VSSimulation {
     }
   }
 
-  spawnPlayer(pState, slotIdx = 0) {
+  spawnPlayer(pState, slotIdx = 0, { isRespawn = false } = {}) {
     const isTeams = this.rules.teamMode === 'teams';
-    let angle;
-    if (isTeams) {
-      const base = pState.team === 'blue' ? Math.PI : 0;
-      angle = base + (slotIdx % 4 - 1.5) * 0.28;
-    } else {
-      angle = (slotIdx * Math.PI * 2) / Math.max(2, this.players.size || 2);
-    }
-    const radius = 125.0;
-    const x = Math.cos(angle) * radius;
-    const z = Math.sin(angle) * radius;
-    const y = 38.0 + (slotIdx % 3) * 6.0;
+    const others = Array.from(this.players.values()).filter((o) => o.id !== pState.id && o.alive);
+    const enemies = others.filter((o) => !isTeams || o.team !== pState.team);
 
-    // Face inward toward arena center (0, y, 0)
-    const fwd = vNorm([-x, 0, -z]);
+    let x = 0;
+    let z = 0;
+    let y = 40.0;
+    let fwd = [0, 0, 1];
+
+    const isOpenWater = (wx, wz) => {
+      const surf = getSurfaceType(wx, wz);
+      return surf === 'water' || surf === 'lagoon' || surf === 'surf';
+    };
+
+    if (isRespawn && enemies.length > 0) {
+      // Dynamic dogfight respawn: pick open water at fair action distance (115–155m) facing the nearest enemy!
+      const anchor = enemies[Math.floor(Math.random() * enemies.length)];
+      let bestScore = -Infinity;
+      let bestPos = null;
+      const baseAngle = Math.random() * Math.PI * 2;
+      for (let i = 0; i < 16; i++) {
+        const ang = baseAngle + (i * Math.PI * 2) / 16;
+        const dist = 115.0 + (i % 3) * 20.0;
+        const cx = anchor.plane.pos[0] + Math.cos(ang) * dist;
+        const cz = anchor.plane.pos[2] + Math.sin(ang) * dist;
+        const arenaDist = Math.hypot(cx, cz);
+        let score = arenaDist <= 285.0 ? 20.0 : -(arenaDist - 285.0);
+        if (isOpenWater(cx, cz)) score += 40.0;
+        let minOther = Infinity;
+        for (const o of others) {
+          minOther = Math.min(minOther, Math.hypot(cx - o.plane.pos[0], cz - o.plane.pos[2]));
+        }
+        score += Math.min(minOther, 140.0) * 0.25;
+        if (score > bestScore) {
+          bestScore = score;
+          bestPos = [cx, cz];
+        }
+      }
+      x = bestPos[0];
+      z = bestPos[1];
+      y = Math.max(36.0, Math.min(58.0, anchor.plane.pos[1] + 6.0 + (slotIdx % 3) * 4.0));
+      fwd = vNorm([anchor.plane.pos[0] - x, 0, anchor.plane.pos[2] - z]);
+    } else {
+      // Initial fair symmetric opposing spawns over open water facing arena center
+      let angle;
+      if (isTeams) {
+        const base = pState.team === 'blue' ? Math.PI : 0;
+        angle = base + (slotIdx % 4 - 1.5) * 0.28;
+      } else {
+        angle = (slotIdx * Math.PI * 2) / Math.max(2, this.players.size || 2);
+      }
+      let radius = 120.0;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const tx = Math.cos(angle + attempt * 0.14) * radius;
+        const tz = Math.sin(angle + attempt * 0.14) * radius;
+        if (isOpenWater(tx, tz) || attempt === 7) {
+          x = tx;
+          z = tz;
+          break;
+        }
+        radius = Math.min(180.0, radius + 10.0);
+      }
+      y = 40.0 + (slotIdx % 3) * 5.0;
+      fwd = vNorm([-x, 0, -z]);
+    }
+
     const right = vNorm(vCross([0, 1, 0], fwd));
     const up = vCross(fwd, right);
 
@@ -206,6 +257,11 @@ export class VSSimulation {
     p.up = up;
     p.retX = 0;
     p.retY = 0;
+    p.chaseX = 0;
+    p.chaseY = 0;
+    p.chaseDir = [...fwd];
+    p.chaseYaw = Math.atan2(fwd[0], fwd[2]);
+    p.chasePitch = 0;
     p.speed = PLAYER.SPEED_CRUISE;
     p.sinkVel = 0;
     p.hp = PLAYER.MAX_HP;
@@ -214,6 +270,7 @@ export class VSSimulation {
     p.missileCd = 0;
     p.flareCd = 0;
     p.shootCd = 0;
+    p.muzzleFlashTimer = 0;
     p.invuln = 2.4;
     p.dodgeInvuln = 0;
     p.trick = null;
@@ -436,7 +493,7 @@ export class VSSimulation {
     if (!pState.alive) {
       pState.respawnTimer -= dt;
       if (pState.respawnTimer <= 0) {
-        this.spawnPlayer(pState, Math.floor(Math.random() * 8));
+        this.spawnPlayer(pState, Math.floor(Math.random() * 8), { isRespawn: true });
         this.showPlayerMsg(pState, 'EINSATZBEREIT!', 1.0);
       }
       return;
@@ -498,7 +555,8 @@ export class VSSimulation {
           const b = 1.0 - Math.exp(-22.0 * dt);
           p.chaseX = (p.chaseX || 0) + (clamp(inp.aimX || 0, -0.95, 0.95) - (p.chaseX || 0)) * b;
           p.chaseY = (p.chaseY || 0) + (clamp(inp.aimY || 0, -0.88, 0.88) - (p.chaseY || 0)) * b;
-          const fovX = 0.56 * 120.0;
+          const baseFovX = 0.56 * 120.0;
+          const fovX = baseFovX * (1.0 - (p.speed - 48.0) * 0.0022);
           const fovY = fovX * 0.48;
           const dxScr = p.chaseX * (120.0 * PLAYER.RETICLE_SPAN_X);
           const dyScr = p.chaseY * (120.0 * 0.48 * PLAYER.RETICLE_SPAN_Y);
@@ -568,10 +626,10 @@ export class VSSimulation {
       p.speed += (targetSpd - p.speed) * Math.min(1, 5.0 * dt);
     }
 
-    // Weapons (Autocannon bullets with muzzle flash)
+    // Weapons (Autocannon bullets with muzzle flash — in 'chase' mode fire along aircraft nose!)
     if (p.muzzleFlashTimer > 0) p.muzzleFlashTimer = Math.max(0, p.muzzleFlashTimer - dt);
     if (inp.shoot && p.shootCd <= 0) {
-      const aimDir = p.trick !== null ? p.fwd : this.getAimDir(pState);
+      const aimDir = (p.trick !== null || p.controlStyle === 'chase') ? p.fwd : this.getAimDir(pState);
       const aimTarget = vAdd(p.pos, vMul(aimDir, 90.0));
       const boltSpeed = p.speed + 205.0;
       for (const side of [-1.45, 1.45]) {
@@ -596,7 +654,7 @@ export class VSSimulation {
       if (p.missiles > 0 && p.missileCd <= 0) {
         p.missiles -= 1;
         p.missileCd = PLAYER.MISSILE_CD;
-        const aimDir = p.trick !== null ? p.fwd : this.getAimDir(pState);
+        const aimDir = (p.trick !== null || p.controlStyle === 'chase') ? p.fwd : this.getAimDir(pState);
         const launchPos = vSub(p.pos, vMul(p.up, 0.7));
         const tgt = p.lockEnabled && p.lockTimer >= PLAYER.LOCK_TIME ? p.lockedTargetId : null;
         const ms = createHomingMissile(launchPos, aimDir, tgt, 126.0);

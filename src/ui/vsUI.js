@@ -53,6 +53,11 @@ export class VSUI {
 
     this.elSetupView = this.$('vs-setup-view');
     this.elLobbyView = this.$('vs-lobby-view');
+    this.elLobbyHostBox = this.$('vs-lobby-host-box');
+    this.elLobbyHostCode = this.$('vs-lobby-host-code');
+    this.elLobbyWebUrl = this.$('vs-lobby-web-url');
+    this.elLobbyQrImg = this.$('vs-lobby-qr-img');
+    this.elOpenVsBtn = this.$('btn-open-vs');
     this.elRoster = this.$('vs-player-roster');
     this.elLobbyCode = this.$('vs-lobby-code');
     this.elRuleTeam = this.$('vs-rule-team');
@@ -105,6 +110,14 @@ export class VSUI {
     }
   }
 
+  syncVsMenuButton() {
+    if (!this.elOpenVsBtn) return;
+    const active = Boolean(this.serverInfo?.running || this.client.connected);
+    this.elOpenVsBtn.innerHTML = active
+      ? '<span class="btn-led green"></span>VS-LOBBY AKTIV'
+      : '<span class="btn-led green"></span>VS-MODUS';
+  }
+
   buildSwatches() {
     this.elSwatches.innerHTML = '';
     for (const hex of JET_PALETTE) {
@@ -133,14 +146,22 @@ export class VSUI {
     const webUrl = info.webUrl || `http://${info.ip}:${info.port}/`;
     this.elWebUrl.textContent = webUrl;
 
+    const qrSrc = makeQrDataUrl(webUrl);
     if (this.elQrImg) {
-      const qrSrc = makeQrDataUrl(webUrl);
       if (qrSrc) {
         this.elQrImg.src = qrSrc;
         this.elQrImg.classList.remove('hidden');
       } else {
         this.elQrImg.classList.add('hidden');
       }
+    }
+
+    // Mirror QR code + Join Code + URL right inside the Match-Start Lobby!
+    if (this.elLobbyHostBox) {
+      this.elLobbyHostBox.classList.remove('hidden');
+      if (this.elLobbyHostCode) this.elLobbyHostCode.textContent = info.joinCode;
+      if (this.elLobbyWebUrl) this.elLobbyWebUrl.textContent = webUrl;
+      if (this.elLobbyQrImg && qrSrc) this.elLobbyQrImg.src = qrSrc;
     }
 
     if (this.elIpSelect && this.elIpSelectWrap) {
@@ -157,6 +178,7 @@ export class VSUI {
         }
       }
     }
+    this.syncVsMenuButton();
   }
 
   bindEvents() {
@@ -196,14 +218,23 @@ export class VSUI {
     });
 
     this.elStopBtn.addEventListener('click', async () => {
-      this.client.disconnect();
-      if (this.desktop) await this.desktop.stopServer();
-      this.serverInfo = null;
-      this.elHostInfo.classList.add('hidden');
-      this.elStopBtn.classList.add('hidden');
-      this.elHostBtn.classList.remove('hidden');
-      this.showSetupView();
-      this.setStatus('Server gestoppt.');
+      await this.stopHosting();
+    });
+
+    this.$('vs-lobby-stop-host')?.addEventListener('click', async () => {
+      await this.stopHosting();
+    });
+
+    this.$('vs-lobby-copy-code')?.addEventListener('click', () => {
+      const code = this.serverInfo?.joinCode || this.elLobbyCode.textContent;
+      navigator.clipboard?.writeText(code).catch(() => {});
+      this.setStatus(`Code kopiert: ${code}`);
+    });
+
+    this.$('vs-lobby-copy-url')?.addEventListener('click', () => {
+      const url = this.elLobbyWebUrl?.textContent || this.elWebUrl.textContent;
+      navigator.clipboard?.writeText(url).catch(() => {});
+      this.setStatus(`Link kopiert: ${url}`);
     });
 
     this.$('vs-btn-copy-code').addEventListener('click', () => {
@@ -312,6 +343,19 @@ export class VSUI {
     });
   }
 
+  async stopHosting() {
+    this.client.disconnect();
+    if (this.desktop) await this.desktop.stopServer();
+    this.serverInfo = null;
+    this.elHostInfo.classList.add('hidden');
+    this.elLobbyHostBox?.classList.add('hidden');
+    this.elStopBtn.classList.add('hidden');
+    this.elHostBtn.classList.remove('hidden');
+    this.showSetupView();
+    this.syncVsMenuButton();
+    this.setStatus('Server gestoppt.');
+  }
+
   hideMixedBanner() {
     this.elMixedBanner?.classList.add('hidden');
   }
@@ -332,6 +376,7 @@ export class VSUI {
     this.client.onWelcome = () => {
       this.hideMixedBanner();
       this.setStatus('');
+      this.syncVsMenuButton();
       this.showLobbyView();
     };
     this.client.onLobby = (lobby) => {
@@ -355,6 +400,7 @@ export class VSUI {
     this.client.onError = (msg) => this.setStatus(msg, true);
     this.client.onClose = () => {
       this.vsHud.classList.add('hidden');
+      this.syncVsMenuButton();
       this.showSetupView();
     };
   }
@@ -375,7 +421,12 @@ export class VSUI {
       } else {
         this.setStatus('Beitrittscode erkannt — tippe auf VERBINDEN!');
       }
+    } else if (this.serverInfo?.running && !this.client.connected) {
+      // Host accidentally disconnected/backed out: immediately reconnect to their running server!
+      this.setStatus('Verbinde erneut mit laufendem Server…');
+      this.client.connect(`127.0.0.1:${this.serverInfo.port}`, this.profile);
     }
+    this.syncVsMenuButton();
     if (this.client.connected) this.showLobbyView();
     else this.showSetupView();
   }

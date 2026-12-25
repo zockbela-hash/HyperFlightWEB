@@ -91,6 +91,7 @@
             <span class="rivet tl"></span><span class="rivet tr"></span><span class="rivet bl"></span><span class="rivet br"></span>
             <div class="mfd-screen compass-box">
               <div class="compass-pointer">▼</div>
+              <div class="compass-markers" id="compass-markers"></div>
               <div class="compass-tape" id="compass-tape">   ·  N  ·   </div>
               <div class="compass-hdg" id="compass-hdg">000° N</div>
             </div>
@@ -389,7 +390,7 @@
           <div class="annunciators">
             <span class="ann-lamp green">PWR OK</span>
             <span class="ann-lamp cyan">AVIONICS</span>
-            <span class="version-badge">v1.1.0</span>
+            <span class="version-badge">v1.1.1</span>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <button id="btn-fullscreen-menu" class="cp-key" type="button" style="padding:4px 10px;font-size:10px;"><span class="btn-led cyan"></span>VOLLBILD</button>
@@ -575,6 +576,25 @@
                 <div class="vs-col">
                   <div class="st-section-title">SPIELER (1V1 – 4V4)</div>
                   <div id="vs-player-roster" class="vs-roster"></div>
+                  <div id="vs-lobby-host-box" class="vs-lobby-host-box hidden">
+                    <div class="vs-code-label">EINLADUNG // QR-CODE SCANNEN</div>
+                    <div class="vs-code-box" style="margin:4px 0;">
+                      <strong id="vs-lobby-host-code">HF-XXXXX-XXXXX-XXXXX</strong>
+                      <button id="vs-lobby-copy-code" class="cp-key" type="button" style="padding:3px 8px;font-size:10px;">COPY</button>
+                    </div>
+                    <div class="vs-meta-line">
+                      <strong id="vs-lobby-web-url">—</strong>
+                      <button id="vs-lobby-copy-url" class="vs-mini-copy" type="button">COPY</button>
+                    </div>
+                    <div class="vs-qr-wrap" style="margin-top:6px;padding-top:6px;">
+                      <img id="vs-lobby-qr-img" class="vs-qr-img" alt="QR-Code zum Beitreten" />
+                      <div class="vs-qr-hint">
+                        <strong>HANDY / IPAD</strong><br />
+                        Kamera draufhalten → tritt sofort dieser Lobby bei.<br />
+                        <button id="vs-lobby-stop-host" class="cp-key danger" type="button" style="margin-top:6px;padding:3px 8px;font-size:10px;">SERVER STOPPEN</button>
+                      </div>
+                    </div>
+                  </div>
                 </div>
                 <div class="vs-col">
                   <div class="st-section-title">MATCH-REGELN (HOST)</div>
@@ -682,7 +702,7 @@
             <span class="ann-lamp amber">PAUSE</span>
             <span class="ann-lamp cyan">HOLD</span>
           </div>
-          <span class="version-badge">v1.1.0</span>
+          <span class="version-badge">v1.1.1</span>
         </div>
         <div class="mfd-bevel-frame">
           <div class="mfd-screen main-mfd" style="text-align:center;">
@@ -696,6 +716,7 @@
               </button>
               <button id="btn-pause-settings" class="cp-key primary" type="button"><span class="btn-led cyan"></span>EINSTELLUNGEN (SETUP)</button>
               <button id="btn-pause-fullscreen" class="cp-key" type="button"><span class="btn-led cyan"></span>VOLLBILD AN/AUS</button>
+              <button id="btn-pause-lobby" class="cp-key hidden" type="button"><span class="btn-led green"></span>ZUR VS-LOBBY</button>
               <button id="btn-pause-restart" class="cp-key" type="button"><span class="btn-led amber"></span>NEUSTART</button>
               <button id="btn-pause-menu" class="cp-key danger" type="button"><span class="btn-led red"></span>HAUPTMENÜ</button>
             </div>

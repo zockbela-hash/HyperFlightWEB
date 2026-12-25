@@ -1829,6 +1829,39 @@ html, body {
   font-size: 14px;
   letter-spacing: 0.06em;
 }
+.vs-lobby-host-box {
+  margin-top: 10px;
+  padding: 9px 10px;
+  background: rgba(2, 12, 20, 0.85);
+  border: 1.5px solid var(--amber);
+}
+.vs-lobby-host-box .vs-qr-img {
+  width: 96px;
+  height: 96px;
+}
+
+.compass-box {
+  position: relative;
+}
+.compass-markers {
+  position: relative;
+  height: 11px;
+  width: 100%;
+  overflow: visible;
+  pointer-events: none;
+  margin-bottom: -1px;
+}
+.cm-dot {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 10px;
+  font-weight: 700;
+  text-shadow: 0 0 6px currentColor;
+  white-space: nowrap;
+}
 
 /* In-Game VS HUD Overlay */
 #vs-hud { position: fixed; inset: 0; pointer-events: none; z-index: 11; }

@@ -1,4 +1,4 @@
-// HyperFlightWEB v1.1.0 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
+// HyperFlightWEB v1.1.1 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
 // Procedural Web Audio Engine, Carrier Launch Intro, Real Pause Screen, Fullscreen,
 // Renderer, InputManager, Cockpit HUD, Settings Modal, Gamepad Navigation, and PWA registration.
 
@@ -144,6 +144,7 @@ function openPause() {
   document.getElementById('pause-subtitle').textContent =
     pausedFrom === 'vs' ? 'VS-MATCH LÄUFT WEITER' : 'EINSATZ ANGEHALTEN — KEIN RESET';
   document.getElementById('btn-pause-restart').classList.toggle('hidden', pausedFrom === 'vs');
+  document.getElementById('btn-pause-lobby')?.classList.toggle('hidden', pausedFrom !== 'vs');
 }
 
 function resumeFromPause() {
@@ -244,6 +245,13 @@ document.getElementById('btn-pause-fullscreen')?.addEventListener('click', toggl
 
 document.getElementById('btn-pause-resume')?.addEventListener('click', resumeFromPause);
 document.getElementById('btn-pause-settings')?.addEventListener('click', openSettingsForCurrentMode);
+document.getElementById('btn-pause-lobby')?.addEventListener('click', () => {
+  pauseScreen.classList.add('hidden');
+  input.setActive(false);
+  if (vsClient.isHost) vsClient.backToLobby();
+  vsUI.openModal();
+  vsUI.showLobbyView();
+});
 document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
   pauseScreen.classList.add('hidden');
   startFlight();
@@ -381,7 +389,7 @@ function loopInner(now) {
   if (appState === 'paused') {
     sound.updateFlightLoop({ active: false });
     if (pausedFrom === 'vs' && vsClient.latestState) {
-      renderer.renderVS(vsClient.latestState, vsClient.playerId, sim.clouds);
+      renderer.renderVS(vsClient.latestState, vsClient.playerId, sim.clouds, dt);
     } else {
       renderer.render(sim);
     }
@@ -391,14 +399,14 @@ function loopInner(now) {
   if (appState === 'vs') {
     if (!settingsUI.isOpen && !settingsUI.editingLayout) {
       vsInputAcc += dt;
-      if (vsInputAcc >= 1 / 30) {
+      if (vsInputAcc >= 1 / 55) {
         vsInputAcc = 0;
         vsClient.sendInput(input.sample());
       }
     }
     const state = vsClient.latestState;
     if (state) {
-      renderer.renderVS(state, vsClient.playerId, sim.clouds);
+      renderer.renderVS(state, vsClient.playerId, sim.clouds, dt);
       const me = state.players.find((p) => p.id === vsClient.playerId);
       if (me) {
         sound.updateFlightLoop({
@@ -410,6 +418,16 @@ function loopInner(now) {
           locking: me.lockEnabled && !me.lockedTargetId,
           locked: Boolean(me.lockEnabled && me.lockedTargetId),
         });
+        const isTeams = state.rules?.teamMode === 'teams';
+        const remotePlayers = state.players
+          .filter((pl) => pl.id !== vsClient.playerId && pl.alive)
+          .map((pl) => ({
+            id: pl.id,
+            name: pl.name,
+            pos: pl.pos,
+            color: pl.color,
+            ally: isTeams && pl.team === me.team,
+          }));
         hud.update({
           ...sim,
           timeElapsed: state.t,
@@ -424,6 +442,7 @@ function loopInner(now) {
           boss: null,
           enemies: state.enemies || [],
           enemySams: state.enemySams || [],
+          remotePlayers,
           flashMsg: me.flashMsg,
           flashTimer: me.flashMsg ? 1 : 0,
           photoMode: false,

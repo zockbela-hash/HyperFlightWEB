@@ -101,6 +101,14 @@ export class GameRenderer {
     this._tmpVec2 = new THREE.Vector3();
     this._camTarget = new THREE.Vector3();
 
+    // Smooth VS interpolation & zero-bandwidth client-side particles/water plumes
+    this._vsSmooth = new Map();
+    this._vsParticles = [];
+    this._vsWaterPlumes = [];
+    this._vsSeenExplosions = new Set();
+    this._vsLastSnapT = -1;
+    this._vsSnapAge = 0;
+
     this.resize(window.innerWidth, window.innerHeight);
   }
 
@@ -250,19 +258,22 @@ export class GameRenderer {
         m.userData.radarPivot.rotation.y = Math.sin(sim.timeElapsed * 0.9 + e.id) * 1.1;
       }
 
-      // Hit flash visual feedback
+      // Hit flash visual feedback (only traverse when actually flashing or clearing!)
       const flashOn = e.hitFlash > 0;
-      m.traverse((child) => {
-        if (child.isMesh && child.material && 'emissive' in child.material) {
-          if (flashOn) {
-            child.material.emissive.setHex(0xffffff);
-            child.material.emissiveIntensity = 0.65;
-          } else if (child.material.emissiveIntensity > 0.5 && e.kind !== 'fighter' && e.kind !== 'ace') {
-            child.material.emissive.setHex(0x000000);
-            child.material.emissiveIntensity = 0.0;
+      if (flashOn || m.userData._flashing) {
+        m.userData._flashing = flashOn;
+        m.traverse((child) => {
+          if (child.isMesh && child.material && 'emissive' in child.material) {
+            if (flashOn) {
+              child.material.emissive.setHex(0xffffff);
+              child.material.emissiveIntensity = 0.65;
+            } else if (child.material.emissiveIntensity > 0.5 && e.kind !== 'fighter' && e.kind !== 'ace') {
+              child.material.emissive.setHex(0x000000);
+              child.material.emissiveIntensity = 0.0;
+            }
           }
-        }
-      });
+        });
+      }
     }
     for (const [id, m] of this.enemyMeshes.entries()) {
       if (!activeEnemies.has(id)) {
@@ -445,6 +456,12 @@ export class GameRenderer {
       this.scene.remove(m);
     }
     this.remotePlayerMeshes.clear();
+    this._vsSmooth.clear();
+    this._vsParticles = [];
+    this._vsWaterPlumes = [];
+    this._vsSeenExplosions.clear();
+    this._vsLastSnapT = -1;
+    this._vsSnapAge = 0;
   }
 
   clearDynamicEntities() {
@@ -457,14 +474,116 @@ export class GameRenderer {
       this.bossMesh = null;
       this.bossId = null;
     }
+    this._vsSmooth.clear();
+    this._vsParticles = [];
+    this._vsWaterPlumes = [];
+    this._vsSeenExplosions.clear();
   }
 
-  renderVS(state, myId, clouds) {
-    if (!state) return;
-    const me = state.players.find((p) => p.id === myId) || state.players[0];
-    if (!me) return;
+  _addVsParticle(pos, vel, kind, life) {
+    if (this._vsParticles.length < 480) {
+      this._vsParticles.push({
+        id: Math.random(),
+        pos: [pos[0], pos[1], pos[2]],
+        vel: [vel[0], vel[1], vel[2]],
+        kind,
+        life,
+        maxLife: life,
+      });
+    }
+  }
 
-    // Orient camera to local player's authoritative chase cam
+  _smoothVec3(entry, key, target, rate, dt, snapDist = 30.0) {
+    const cur = entry[key];
+    if (!cur) {
+      entry[key] = [target[0], target[1], target[2]];
+      return entry[key];
+    }
+    const dx = target[0] - cur[0];
+    const dy = target[1] - cur[1];
+    const dz = target[2] - cur[2];
+    if (dx * dx + dy * dy + dz * dz > snapDist * snapDist) {
+      cur[0] = target[0];
+      cur[1] = target[1];
+      cur[2] = target[2];
+      return cur;
+    }
+    const k = 1.0 - Math.exp(-rate * dt);
+    cur[0] += dx * k;
+    cur[1] += dy * k;
+    cur[2] += dz * k;
+    return cur;
+  }
+
+  _smoothBasis(entry, key, target, rate, dt) {
+    const cur = entry[key];
+    if (!cur) {
+      entry[key] = [target[0], target[1], target[2]];
+      return entry[key];
+    }
+    const k = 1.0 - Math.exp(-rate * dt);
+    const nx = cur[0] + (target[0] - cur[0]) * k;
+    const ny = cur[1] + (target[1] - cur[1]) * k;
+    const nz = cur[2] + (target[2] - cur[2]) * k;
+    const len = Math.hypot(nx, ny, nz) || 1.0;
+    cur[0] = nx / len;
+    cur[1] = ny / len;
+    cur[2] = nz / len;
+    return cur;
+  }
+
+  renderVS(state, myId, clouds, dt = 0.016) {
+    if (!state) return;
+    const frameDt = Math.min(0.05, Math.max(0.001, dt || 0.016));
+    if (state.t !== this._vsLastSnapT) {
+      this._vsLastSnapT = state.t;
+      this._vsSnapAge = 0;
+    } else {
+      this._vsSnapAge = Math.min(0.12, this._vsSnapAge + frameDt);
+    }
+
+    const rawMe = state.players.find((p) => p.id === myId) || state.players[0];
+    if (!rawMe) return;
+
+    const activeSmooth = new Set();
+    const smoothEntity = (key, rawPos, fwd, right, up, speed = 0, velVec = null, rate = 18.0) => {
+      activeSmooth.add(key);
+      let s = this._vsSmooth.get(key);
+      if (!s) {
+        s = {};
+        this._vsSmooth.set(key, s);
+      }
+      const age = this._vsSnapAge;
+      const goal = velVec
+        ? [rawPos[0] + velVec[0] * age, rawPos[1] + velVec[1] * age, rawPos[2] + velVec[2] * age]
+        : [rawPos[0] + fwd[0] * speed * age, rawPos[1] + fwd[1] * speed * age, rawPos[2] + fwd[2] * speed * age];
+      const pos = this._smoothVec3(s, 'pos', goal, rate, frameDt);
+      const sf = this._smoothBasis(s, 'fwd', fwd, rate, frameDt);
+      const sr = this._smoothBasis(s, 'right', right, rate, frameDt);
+      const su = this._smoothBasis(s, 'up', up, rate, frameDt);
+      return { pos, fwd: sf, right: sr, up: su, entry: s };
+    };
+
+    // Smooth local player & chase camera
+    const meS = smoothEntity(`p:${rawMe.id}`, rawMe.pos, rawMe.fwd, rawMe.right, rawMe.up, rawMe.alive ? rawMe.speed : 0, null, 22.0);
+    const camGoal = rawMe.alive
+      ? [rawMe.camPos[0] + rawMe.fwd[0] * rawMe.speed * this._vsSnapAge, rawMe.camPos[1] + rawMe.fwd[1] * rawMe.speed * this._vsSnapAge, rawMe.camPos[2] + rawMe.fwd[2] * rawMe.speed * this._vsSnapAge]
+      : rawMe.camPos;
+    const camPos = this._smoothVec3(meS.entry, 'camPos', camGoal, 20.0, frameDt);
+    const camFwd = this._smoothBasis(meS.entry, 'camFwd', rawMe.camFwd, 20.0, frameDt);
+    const camUp = this._smoothBasis(meS.entry, 'camUp', rawMe.camUp, 20.0, frameDt);
+    const me = {
+      ...rawMe,
+      pos: meS.pos,
+      fwd: meS.fwd,
+      right: meS.right,
+      up: meS.up,
+      camPos,
+      camFwd,
+      camUp,
+    };
+
+    // Orient camera to smoothed local player chase cam
     simToThreeVec3(me.camPos, this.camera.position);
     const tgtSim = [
       me.camPos[0] + me.camFwd[0] * 25.0,
@@ -480,33 +599,72 @@ export class GameRenderer {
       this.camera.updateProjectionMatrix();
     }
 
-    // Update sky, ocean, islands around local player
+    const renderTime = state.t + this._vsSnapAge;
+
+    // Update sky, ocean, islands around smoothed local player
     this.sky.update(this.camera.position, clouds);
-    this.ocean.update(state.t, me.pos, this.camera.position);
+    this.ocean.update(renderTime, me.pos, this.camera.position);
     this.islands.update(me.pos);
 
-    // Local player jet
-    this.playerMesh.visible = me.alive && !(me.invuln > 0 && Math.floor(state.t * 12) % 2 === 0);
+    // Local player jet + wingtip contrails / damage smoke
+    this.playerMesh.visible = me.alive && !(me.invuln > 0 && Math.floor(renderTime * 12) % 2 === 0);
     if (me.alive) {
       simToThreeVec3(me.pos, this.playerMesh.position);
       applySimBasis(this.playerMesh, me.right, me.up, me.fwd);
-      this.updateAfterburners(this.playerMesh, me.speed, me.speed > 65 || me.boosting, state.t);
+      this.updateAfterburners(this.playerMesh, me.speed, me.speed > 65 || me.boosting, renderTime);
+      if (me.speed > 56 && Math.random() < 0.45) {
+        for (const side of [-2.2, 2.2]) {
+          this._addVsParticle(
+            [me.pos[0] + me.right[0] * side - me.fwd[0] * 1.1, me.pos[1] + me.right[1] * side - me.fwd[1] * 1.1, me.pos[2] + me.right[2] * side - me.fwd[2] * 1.1],
+            [0, 0, 0],
+            'contrail',
+            0.55,
+          );
+        }
+      }
+      if (me.hp <= 2 && Math.random() < 0.4) {
+        this._addVsParticle(me.pos, [(Math.random() - 0.5) * 2, 2.5, (Math.random() - 0.5) * 2], 'smoke', 0.9);
+      }
     }
 
-    // Remote players (rendered with full detailed jet models!)
+    // Remote players (smoothed + afterburners + muzzle flash + contrails!)
     const activeRemote = new Set();
-    for (const p of state.players) {
-      if (p.id === me.id || !p.alive) continue;
-      activeRemote.add(p.id);
-      let m = this.remotePlayerMeshes.get(p.id);
+    for (const rp of state.players) {
+      if (rp.id === me.id || !rp.alive) continue;
+      activeRemote.add(rp.id);
+      const rs = smoothEntity(`p:${rp.id}`, rp.pos, rp.fwd, rp.right, rp.up, rp.speed, null, 15.0);
+      let m = this.remotePlayerMeshes.get(rp.id);
       if (!m) {
-        m = createJetModel(p.team === 'red' && state.rules.teamMode === 'teams' ? 'fighter' : 'player');
-        this.remotePlayerMeshes.set(p.id, m);
+        m = createJetModel(rp.team === 'red' && state.rules.teamMode === 'teams' ? 'fighter' : 'player');
+        this.remotePlayerMeshes.set(rp.id, m);
         this.scene.add(m);
       }
-      simToThreeVec3(p.pos, m.position);
-      applySimBasis(m, p.right, p.up, p.fwd);
-      this.updateAfterburners(m, p.speed, p.speed > 65 || p.boosting, state.t + p.id);
+      simToThreeVec3(rs.pos, m.position);
+      applySimBasis(m, rs.right, rs.up, rs.fwd);
+      this.updateAfterburners(m, rp.speed, rp.speed > 65 || rp.boosting, renderTime + rp.id);
+      if (m.userData.muzzleFlashes) {
+        const showMf = (rp.muzzleFlashTimer || 0) > 0;
+        for (const mf of m.userData.muzzleFlashes) {
+          mf.visible = showMf;
+          if (showMf) {
+            const sc = 0.78 + Math.random() * 0.55;
+            mf.scale.set(sc, sc, 0.8 + Math.random() * 0.7);
+          }
+        }
+      }
+      if (rp.speed > 54 && Math.random() < 0.45) {
+        for (const side of [-2.2, 2.2]) {
+          this._addVsParticle(
+            [rs.pos[0] + rs.right[0] * side - rs.fwd[0] * 1.1, rs.pos[1] + rs.right[1] * side - rs.fwd[1] * 1.1, rs.pos[2] + rs.right[2] * side - rs.fwd[2] * 1.1],
+            [0, 0, 0],
+            'contrail',
+            0.55,
+          );
+        }
+      }
+      if (rp.hp <= 2 && Math.random() < 0.4) {
+        this._addVsParticle(rs.pos, [(Math.random() - 0.5) * 2, 2.5, (Math.random() - 0.5) * 2], 'smoke', 0.9);
+      }
     }
     for (const [id, m] of this.remotePlayerMeshes.entries()) {
       if (!activeRemote.has(id)) {
@@ -515,26 +673,129 @@ export class GameRenderer {
       }
     }
 
-    // Sync AI / SAMs / projectiles / missiles / flares / explosions reusing existing syncEntities
-    this.syncEntities({
-      timeElapsed: state.t,
-      photoMode: false,
-      plane: { ...me, invuln: 0 },
-      enemies: state.enemies || [],
-      boss: null,
-      projectiles: (state.projectiles || []).map((pr) => ({
-        ...pr,
-        owner: pr.owner === myId ? 'player' : 'enemy',
-      })),
-      missiles: state.missiles || [],
-      enemySams: state.enemySams || [],
-      flares: state.flares || [],
+    // Smooth enemies, projectiles, missiles, SAMs & flares (extrapolated for silky 60-120fps motion!)
+    const age = this._vsSnapAge;
+    const smoothEnemies = (state.enemies || []).map((e) => {
+      const es = smoothEntity(`e:${e.id}`, e.pos, e.fwd, e.right, e.up, e.speed || 0, null, 15.0);
+      if ((e.kind === 'fighter' || e.kind === 'ace') && Math.random() < 0.35) {
+        this._addVsParticle(
+          [es.pos[0] - es.fwd[0] * 1.3, es.pos[1], es.pos[2] - es.fwd[2] * 1.3],
+          [0, 0, 0],
+          'contrail',
+          0.48,
+        );
+      }
+      return { ...e, pos: es.pos, fwd: es.fwd, right: es.right, up: es.up };
     });
 
-    // Update explosions only (particles kept light over network)
-    this.fx.update({ particles: [], explosions: state.explosions || [], mushroomClouds: [], waterPlumes: [] });
+    const smoothProjs = (state.projectiles || []).map((pr) => ({
+      id: pr.id,
+      owner: pr.owner === myId ? 'player' : 'enemy',
+      style: pr.style,
+      vel: pr.vel,
+      pos: [pr.pos[0] + pr.vel[0] * age, pr.pos[1] + pr.vel[1] * age, pr.pos[2] + pr.vel[2] * age],
+    }));
+
+    const smoothMissiles = (state.missiles || []).map((ms) => {
+      const p = [ms.pos[0] + ms.fwd[0] * 126.0 * age, ms.pos[1] + ms.fwd[1] * 126.0 * age, ms.pos[2] + ms.fwd[2] * 126.0 * age];
+      // Rich homing missile smoke + glowing exhaust trail!
+      this._addVsParticle([p[0] - ms.fwd[0] * 1.6, p[1] - ms.fwd[1] * 1.6, p[2] - ms.fwd[2] * 1.6], [(Math.random() - 0.5) * 1.8, (Math.random() - 0.5) * 1.8 + 0.6, (Math.random() - 0.5) * 1.8], 'smoke', 0.95);
+      if (Math.random() < 0.7) {
+        this._addVsParticle([p[0] - ms.fwd[0] * 1.2, p[1] - ms.fwd[1] * 1.2, p[2] - ms.fwd[2] * 1.2], [-ms.fwd[0] * 12, -ms.fwd[1] * 12, -ms.fwd[2] * 12], 'fire', 0.22);
+      }
+      return { ...ms, pos: p };
+    });
+
+    const smoothSams = (state.enemySams || []).map((s) => {
+      const p = [s.pos[0] + s.fwd[0] * 64.0 * age, s.pos[1] + s.fwd[1] * 64.0 * age, s.pos[2] + s.fwd[2] * 64.0 * age];
+      this._addVsParticle([p[0] - s.fwd[0] * 1.4, p[1] - s.fwd[1] * 1.4, p[2] - s.fwd[2] * 1.4], [(Math.random() - 0.5) * 1.5, 1.0, (Math.random() - 0.5) * 1.5], 'smoke', 0.85);
+      return { ...s, pos: p };
+    });
+
+    const smoothFlares = (state.flares || []).map((f) => {
+      if (Math.random() < 0.75) {
+        this._addVsParticle(f.pos, [(Math.random() - 0.5) * 1.2, 1.2, (Math.random() - 0.5) * 1.2], 'smoke', 0.65);
+      }
+      return f;
+    });
+
+    // Clean stale smooth cache entries
+    for (const k of this._vsSmooth.keys()) {
+      if (!activeSmooth.has(k)) this._vsSmooth.delete(k);
+    }
+
+    // Trigger local particle bursts & water plumes for any newly arrived explosion
+    for (const ex of (state.explosions || [])) {
+      if (!this._vsSeenExplosions.has(ex.id)) {
+        this._vsSeenExplosions.add(ex.id);
+        const cnt = Math.min(26, Math.floor(8 * (ex.radius || 2.4)));
+        for (let i = 0; i < cnt; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const el = (Math.random() - 0.35) * Math.PI * 0.7;
+          const spd = 8 + Math.random() * 22;
+          const r = Math.random();
+          const kind = r < 0.45 ? 'fire' : r < 0.78 ? 'smoke' : 'debris';
+          this._addVsParticle(
+            ex.pos,
+            [Math.cos(ang) * Math.cos(el) * spd, Math.sin(el) * spd + 4, Math.sin(ang) * Math.cos(el) * spd],
+            kind,
+            0.55 + Math.random() * 0.85,
+          );
+        }
+        if (ex.pos[1] < 6.0) {
+          this._vsWaterPlumes.push({
+            id: `wp:${ex.id}`,
+            pos: [ex.pos[0], 0, ex.pos[2]],
+            scale: ex.radius > 4 ? 1.15 : 0.75,
+            timer: 2.0,
+            maxTimer: 2.0,
+          });
+        }
+      }
+    }
+    if (this._vsSeenExplosions.size > 120) this._vsSeenExplosions.clear();
+
+    // Advance client-side VS particles & water plumes
+    for (const pt of this._vsParticles) {
+      pt.life -= frameDt;
+      if (pt.kind === 'splash' || pt.kind === 'debris') {
+        pt.vel[1] -= 24.0 * frameDt;
+      } else if (pt.kind === 'smoke') {
+        pt.vel[0] *= 0.96;
+        pt.vel[1] += 2.2 * frameDt;
+        pt.vel[2] *= 0.96;
+      }
+      pt.pos[0] += pt.vel[0] * frameDt;
+      pt.pos[1] += pt.vel[1] * frameDt;
+      pt.pos[2] += pt.vel[2] * frameDt;
+      if (pt.pos[1] < 0.1) pt.life = 0;
+    }
+    this._vsParticles = this._vsParticles.filter((pt) => pt.life > 0);
+
+    for (const wp of this._vsWaterPlumes) wp.timer -= frameDt;
+    this._vsWaterPlumes = this._vsWaterPlumes.filter((wp) => wp.timer > 0);
+
+    // Sync entities using smoothed positions & client-side FX
+    this.syncEntities({
+      timeElapsed: renderTime,
+      photoMode: false,
+      plane: { ...me, invuln: 0 },
+      enemies: smoothEnemies,
+      boss: null,
+      projectiles: smoothProjs,
+      missiles: smoothMissiles,
+      enemySams: smoothSams,
+      flares: smoothFlares,
+    });
+
+    this.fx.update({
+      particles: this._vsParticles,
+      explosions: state.explosions || [],
+      mushroomClouds: [],
+      waterPlumes: this._vsWaterPlumes,
+    });
     // Restore local player visibility after syncEntities touched it
-    this.playerMesh.visible = me.alive && !(me.invuln > 0 && Math.floor(state.t * 12) % 2 === 0);
+    this.playerMesh.visible = me.alive && !(me.invuln > 0 && Math.floor(renderTime * 12) % 2 === 0);
 
     this.renderer.render(this.scene, this.camera);
   }

@@ -17,8 +17,8 @@ import { DEFAULT_VS_RULES, JET_PALETTE, VSSimulation } from '../src/sim/vsSimula
 
 export const DEFAULT_VS_PORT = 3847;
 export const DISCOVERY_PORT = 3848;
-const TICK_HZ = 30;
-const SNAPSHOT_HZ = 20;
+const TICK_HZ = 60;
+const SNAPSHOT_HZ = 30;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_DIST_DIR = path.join(__dirname, '..', 'dist');
@@ -164,7 +164,7 @@ export class HyperFlightVSServer {
         this.port = typeof addr === 'object' && addr ? addr.port : this.port;
         this.joinCode = encodeJoinCode(this.primaryIp, this.port, this.sessionPin) || '';
 
-        const wss = new WebSocketServer({ server: httpServer });
+        const wss = new WebSocketServer({ server: httpServer, perMessageDeflate: false });
         this.wss = wss;
 
         wss.on('connection', (ws, req) => this.handleConnection(ws, req));
