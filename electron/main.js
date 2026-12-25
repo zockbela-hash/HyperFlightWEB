@@ -1,8 +1,6 @@
 // Electron Main Process for HyperFlightWEB (Linux / Steam Deck & Windows).
-// Embeds the VS WebSocket server AND serves the built web client on LAN so iPads can join via URL!
+// Embeds the unified single-port HTTP + WebSocket VS Server so phones & iPads can join instantly!
 
-import http from 'node:http';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
@@ -16,55 +14,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const IS_DEV = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL);
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-};
-
 let mainWin = null;
 let vsServer = null;
-let staticServer = null;
-let webPort = 0;
-
-function startStaticLanServer() {
-  return new Promise((resolve) => {
-    if (staticServer) {
-      resolve(webPort);
-      return;
-    }
-    const srv = http.createServer((req, res) => {
-      const cleanPath = (req.url || '/').split('?')[0];
-      let filePath = path.join(DIST_DIR, cleanPath === '/' ? 'index.html' : cleanPath);
-      if (!filePath.startsWith(DIST_DIR) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-        filePath = path.join(DIST_DIR, 'index.html');
-      }
-      const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
-      fs.createReadStream(filePath).pipe(res);
-    });
-    srv.on('error', () => resolve(0));
-    srv.listen(3849, '0.0.0.0', () => {
-      staticServer = srv;
-      const a = srv.address();
-      webPort = typeof a === 'object' && a ? a.port : 3849;
-      resolve(webPort);
-    });
-  });
-}
-
-function stopStaticLanServer() {
-  if (staticServer) {
-    try { staticServer.close(); } catch {}
-    staticServer = null;
-    webPort = 0;
-  }
-}
 
 function createWindow() {
   mainWin = new BrowserWindow({
@@ -93,20 +44,16 @@ function createWindow() {
   });
 }
 
-// IPC handlers for embedded VS Server & LAN Auto-Discovery
+// IPC handlers for embedded single-port VS Server & LAN Auto-Discovery
 ipcMain.handle('vs:start-server', async (_evt, opts = {}) => {
   if (!vsServer) {
     vsServer = new HyperFlightVSServer({
       port: opts.port || DEFAULT_VS_PORT,
       roomName: opts.roomName || 'HYPERFLIGHT VS',
+      staticDir: DIST_DIR,
     });
   }
-  const info = await vsServer.start();
-  const wPort = await startStaticLanServer();
-  return {
-    ...info,
-    webUrl: wPort ? `http://${info.ip}:${wPort}/?join=${encodeURIComponent(info.joinCode)}` : '',
-  };
+  return vsServer.start();
 });
 
 ipcMain.handle('vs:stop-server', async () => {
@@ -114,17 +61,17 @@ ipcMain.handle('vs:stop-server', async () => {
     vsServer.stop();
     vsServer = null;
   }
-  stopStaticLanServer();
   return { running: false };
+});
+
+ipcMain.handle('vs:switch-ip', async (_evt, ip) => {
+  if (!vsServer) return { running: false };
+  return vsServer.setPrimaryIp(String(ip || ''));
 });
 
 ipcMain.handle('vs:get-server-info', async () => {
   if (!vsServer) return { running: false };
-  const info = vsServer.getInfo();
-  return {
-    ...info,
-    webUrl: webPort ? `http://${info.ip}:${webPort}/?join=${encodeURIComponent(info.joinCode)}` : '',
-  };
+  return vsServer.getInfo();
 });
 
 ipcMain.handle('vs:discover-lan', async () => {
@@ -154,7 +101,6 @@ app.on('before-quit', () => {
     vsServer.stop();
     vsServer = null;
   }
-  stopStaticLanServer();
 });
 
 app.on('window-all-closed', () => {

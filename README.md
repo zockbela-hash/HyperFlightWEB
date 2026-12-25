@@ -8,11 +8,11 @@ Facettiertes Low-Poly-3D-Luftkampfspiel (Three.js + Electron + WebSocket VS-Serv
 - **4 Steuerungsmodi:** Maus + Tastatur, Nur Tastatur, Touch (Mobile/iPad mit frei verschieb- & skalierbarem Cockpit-Layout) sowie **Controller / Steam Deck** (native HTML5 Gamepad API).
 - **Control-Einstellungsmenü (`SETUP`):** Remapping für Tastatur & Controller, Empfindlichkeit, Totzone, Y-Invertierung und Live-Touch-Layout-Editor.
 - **Fotomodus (`P`):** Zeitstopp, 360°-Kamera (Tasten / Mausziehen / 1-Finger-Touch), Zoom (`E`/`Q` / Mausrad / 2-Finger-Pinch / Buttons), HUD ein/aus (`H`), PNG-Screenshot.
-- **Integrierter VS-Modus (1v1 bis 4v4):** Direkt in der Desktop-App eingebetteter WebSocket-Server + Beitrittscode (`HF-XXXXX-XXXXX`) + automatische LAN-Suche + iPad-Direktlink. Einstellbar: FFA/Teams, Spielerlimit, Kill-/Zeitlimit, Respawn-Zeit, KI-Gegner & Insel-SAMs.
+- **Integrierter VS-Modus (1v1 bis 4v4):** Ein-Port-HTTP+WebSocket-Server (`3847`) direkt in der Desktop-App + **QR-Code**, bei jedem Start neuer **Beitrittscode** (`HF-XXXXX-XXXXX-XXXXX`), direkte `IP:Port`-Verbindung, Adapter-Auswahl & automatische LAN-Suche. Einstellbar: FFA/Teams, Spielerlimit, Kill-/Zeitlimit, Respawn-Zeit, KI-Gegner & Insel-SAMs.
 
 ## Nutzung auf dem Steam Deck (Linux)
-1. `HyperFlightWEB-1.0.9.AppImage` herunterladen (aus GitHub Releases oder Google Drive `HyperflightWEB`).
-2. Ausführbar machen (`Eigenschaften → Berechtigungen → Als Programm ausführbar machen` oder `chmod +x HyperFlightWEB-1.0.9.AppImage`).
+1. `HyperFlightWEB-1.1.0.AppImage` herunterladen (aus GitHub Releases oder Google Drive `HyperflightWEB`).
+2. Ausführbar machen (`Eigenschaften → Berechtigungen → Als Programm ausführbar machen` oder `chmod +x HyperFlightWEB-1.1.0.AppImage`).
 3. In Steam als **Steam-fremdes Spiel hinzufügen**, im **Gaming Mode** das Controller-Layout auf **„Gamepad“** stellen und starten.
 
 ## Lokal entwickeln & bauen

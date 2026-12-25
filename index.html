@@ -389,7 +389,7 @@
           <div class="annunciators">
             <span class="ann-lamp green">PWR OK</span>
             <span class="ann-lamp cyan">AVIONICS</span>
-            <span class="version-badge">v1.0.9</span>
+            <span class="version-badge">v1.1.0</span>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <button id="btn-fullscreen-menu" class="cp-key" type="button" style="padding:4px 10px;font-size:10px;"><span class="btn-led cyan"></span>VOLLBILD</button>
@@ -517,22 +517,38 @@
                 </button>
 
                 <div id="vs-host-info" class="vs-host-info hidden">
-                  <div class="vs-code-label">BEITRITTSCODE</div>
+                  <div class="vs-code-label">BEITRITTSCODE (NEU BEI JEDEM START)</div>
                   <div class="vs-code-box">
-                    <strong id="vs-join-code-display">HF-XXXXX-XXXXX</strong>
+                    <strong id="vs-join-code-display">HF-XXXXX-XXXXX-XXXXX</strong>
                     <button id="vs-btn-copy-code" class="cp-key" type="button" style="padding:4px 10px;font-size:10px;">KOPIEREN</button>
                   </div>
-                  <div class="vs-meta-line">IP: <strong id="vs-host-ip-display">—</strong></div>
+                  <div id="vs-ip-select-wrap" class="vs-meta-line hidden">
+                    Adapter: <select id="vs-ip-select" class="vs-ip-select"></select>
+                  </div>
+                  <div class="vs-meta-line">IP:Port: <strong id="vs-host-ip-display">—</strong></div>
                   <div class="vs-meta-line">
-                    iPad/Browser: <strong id="vs-web-url-display">—</strong>
+                    Handy/iPad: <strong id="vs-web-url-display">—</strong>
                     <button id="vs-btn-copy-url" class="vs-mini-copy" type="button">COPY</button>
+                  </div>
+                  <div class="vs-qr-wrap">
+                    <img id="vs-qr-img" class="vs-qr-img hidden" alt="QR-Code zum Beitreten" />
+                    <div class="vs-qr-hint">
+                      <strong>MIT HANDY / IPAD SCANNEN</strong><br />
+                      Öffnet den Server direkt über HTTP im WLAN (Port 3847/TCP) und tritt automatisch bei.
+                    </div>
                   </div>
                 </div>
               </div>
 
               <div class="vs-col">
                 <div class="st-section-title">BEITRETEN (CODE / IP / LAN)</div>
-                <input id="vs-join-input" class="vs-join-input" type="text" placeholder="HF-XXXXX-XXXXX oder 192.168.1.10" />
+                <div id="vs-https-note" class="vs-https-note hidden">
+                  <strong>Hinweis (HTTPS-Webversion):</strong> Browser blockieren aus Sicherheitsgründen direkte <code>ws://</code>-Verbindungen von HTTPS-Seiten ins WLAN. Am besten den <strong>QR-Code</strong> auf dem Host scannen oder <code>http://HOST-IP:3847</code> öffnen!
+                </div>
+                <button id="vs-btn-join-origin" class="cp-key primary hidden" type="button" style="width:100%;justify-content:center;margin-bottom:8px;background:linear-gradient(180deg, rgba(255,255,255,0.28) 0%, transparent 48%), linear-gradient(180deg, #16a34a 0%, #14532d 100%);border-color:#86efac;">
+                  DIESEM HOST BEITRETEN
+                </button>
+                <input id="vs-join-input" class="vs-join-input" type="text" placeholder="HF-XXXXX-XXXXX-XXXXX oder 192.168.1.10:3847" />
                 <div style="display:flex;gap:8px;margin-top:8px;">
                   <button id="vs-btn-join" class="cp-key primary" type="button" style="flex:1;justify-content:center;">
                     <span class="btn-led cyan"></span>VERBINDEN
@@ -540,6 +556,10 @@
                   <button id="vs-btn-lan-scan" class="cp-key" type="button">
                     <span class="btn-led amber"></span>LAN SUCHEN
                   </button>
+                </div>
+                <div id="vs-mixed-banner" class="vs-mixed-banner hidden">
+                  <div class="vs-mixed-title">DIREKTLINK ZUM WLAN-HOST</div>
+                  <a id="vs-mixed-link" class="cp-key primary vs-mixed-btn" href="#">→ HOST ÖFFNEN</a>
                 </div>
                 <div id="vs-lan-list" class="vs-lan-list"></div>
               </div>
@@ -662,7 +682,7 @@
             <span class="ann-lamp amber">PAUSE</span>
             <span class="ann-lamp cyan">HOLD</span>
           </div>
-          <span class="version-badge">v1.0.9</span>
+          <span class="version-badge">v1.1.0</span>
         </div>
         <div class="mfd-bevel-frame">
           <div class="mfd-screen main-mfd" style="text-align:center;">

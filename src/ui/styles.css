@@ -1751,6 +1751,85 @@ html, body {
   font-size: 12px;
 }
 
+.vs-qr-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(255, 174, 25, 0.35);
+}
+.vs-qr-img {
+  width: 112px;
+  height: 112px;
+  background: #ffffff;
+  padding: 4px;
+  border: 2px solid var(--cyan);
+  image-rendering: pixelated;
+  flex-shrink: 0;
+}
+.vs-qr-hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+.vs-qr-hint strong {
+  color: #2ee59d;
+  font-family: var(--font-display);
+  letter-spacing: 0.06em;
+}
+.vs-ip-select {
+  background: #07131c;
+  border: 1px solid #48647a;
+  color: #e0f2fe;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 6px;
+}
+.vs-https-note {
+  margin-bottom: 8px;
+  padding: 7px 9px;
+  background: rgba(255, 153, 20, 0.14);
+  border: 1px solid rgba(255, 174, 25, 0.65);
+  color: #fde68a;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.vs-https-note code {
+  color: #fff;
+  background: rgba(0, 0, 0, 0.35);
+  padding: 0 3px;
+}
+.vs-mixed-banner {
+  margin-top: 10px;
+  padding: 10px;
+  background: rgba(22, 163, 74, 0.18);
+  border: 1.5px solid #4ade80;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vs-mixed-title {
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #bbf7d0;
+}
+.vs-mixed-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  padding: 9px 12px;
+  font-size: 12px;
+}
+.vs-code-box strong {
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+
 /* In-Game VS HUD Overlay */
 #vs-hud { position: fixed; inset: 0; pointer-events: none; z-index: 11; }
 .vs-match-bar {

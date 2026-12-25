@@ -1,4 +1,4 @@
-// HyperFlightWEB v1.0.9 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
+// HyperFlightWEB v1.1.0 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
 // Procedural Web Audio Engine, Carrier Launch Intro, Real Pause Screen, Fullscreen,
 // Renderer, InputManager, Cockpit HUD, Settings Modal, Gamepad Navigation, and PWA registration.
 
@@ -265,11 +265,11 @@ document.getElementById('btn-quit')?.addEventListener('click', () => {
   }
 });
 
-// Auto-open VS join screen if launched from iPad LAN invite link (`?join=HF-...`)
+// Auto-open VS join screen (and auto-connect over HTTP LAN link) if launched from QR / invite URL (`?join=HF-...`)
 const params = new URLSearchParams(window.location.search);
 const autoJoinCode = params.get('join');
 if (autoJoinCode) {
-  vsUI.openModal(autoJoinCode);
+  vsUI.openModal(autoJoinCode, { autoConnect: location.protocol === 'http:' });
 }
 
 // Connect procedural Web Audio Engine + highscore persistence to simulation events
@@ -416,6 +416,10 @@ function loopInner(now) {
           score: me.score,
           combo: 1,
           wave: state.rules?.killLimit || 'VS',
+          camPos: me.camPos || sim.camPos,
+          camFwd: me.camFwd || sim.camFwd,
+          camUp: me.camUp || sim.camUp,
+          camRight: me.camRight || sim.camRight,
           plane: { ...me, maxMissiles: 2 },
           boss: null,
           enemies: state.enemies || [],

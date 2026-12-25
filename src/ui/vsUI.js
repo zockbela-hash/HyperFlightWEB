@@ -1,8 +1,21 @@
-// VS Multiplayer Lobby, Host/Join Controls, LAN Discovery, Configurable Rules,
-// In-Game Nametags, Killfeed, Match Scoreboard & Match-Over Debrief UI.
+// VS Multiplayer Lobby, Host/Join Controls, offline QR Code, IP Adapter Switcher,
+// HTTPS->LAN Mixed Content redirect banner, Configurable Rules, In-Game Nametags & Debrief UI.
 
-import { JET_PALETTE } from '../sim/vsSimulation.js';
+import qrcode from 'qrcode-generator';
 import { vLen, vSub } from '../core/math3d.js';
+import { isPrivateLanHost } from '../net/joinCode.js';
+import { JET_PALETTE } from '../sim/vsSimulation.js';
+
+function makeQrDataUrl(text) {
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(text);
+    qr.make();
+    return qr.createDataURL(5, 8);
+  } catch {
+    return '';
+  }
+}
 
 export class VSUI {
   constructor(vsClient, { onMatchStart, onLeaveVS }) {
@@ -24,11 +37,18 @@ export class VSUI {
     this.elHostInfo = this.$('vs-host-info');
     this.elJoinCodeBig = this.$('vs-join-code-display');
     this.elHostIp = this.$('vs-host-ip-display');
+    this.elIpSelectWrap = this.$('vs-ip-select-wrap');
+    this.elIpSelect = this.$('vs-ip-select');
     this.elWebUrl = this.$('vs-web-url-display');
+    this.elQrImg = this.$('vs-qr-img');
     this.elJoinInput = this.$('vs-join-input');
     this.elJoinBtn = this.$('vs-btn-join');
+    this.elThisHostBtn = this.$('vs-btn-join-origin');
     this.elLanScanBtn = this.$('vs-btn-lan-scan');
     this.elLanList = this.$('vs-lan-list');
+    this.elMixedBanner = this.$('vs-mixed-banner');
+    this.elMixedLink = this.$('vs-mixed-link');
+    this.elHttpsNote = this.$('vs-https-note');
     this.elStatus = this.$('vs-status-msg');
 
     this.elSetupView = this.$('vs-setup-view');
@@ -62,10 +82,27 @@ export class VSUI {
     this.elName.value = this.profile.name;
     this.serverInfo = null;
     this.tagNodes = new Map();
+    this.isOriginLanHost = location.protocol === 'http:' && isPrivateLanHost(location.hostname);
 
     this.buildSwatches();
+    this.setupBrowserHints();
     this.bindEvents();
     this.wireClient();
+  }
+
+  setupBrowserHints() {
+    if (this.elHttpsNote) {
+      this.elHttpsNote.classList.toggle('hidden', location.protocol !== 'https:');
+    }
+    if (this.elThisHostBtn) {
+      this.elThisHostBtn.classList.toggle('hidden', Boolean(this.desktop) || !this.isOriginLanHost);
+      if (this.isOriginLanHost) {
+        this.elThisHostBtn.textContent = `DIESEM HOST BEITRETEN (${location.host})`;
+      }
+    }
+    if (!this.desktop && this.elLanScanBtn) {
+      this.elLanScanBtn.classList.add('hidden');
+    }
   }
 
   buildSwatches() {
@@ -86,6 +123,42 @@ export class VSUI {
     }
   }
 
+  updateHostPanel(info) {
+    this.serverInfo = info;
+    this.elHostInfo.classList.remove('hidden');
+    this.elStopBtn.classList.remove('hidden');
+    this.elHostBtn.classList.add('hidden');
+    this.elJoinCodeBig.textContent = info.joinCode;
+    this.elHostIp.textContent = `${info.ip}:${info.port}`;
+    const webUrl = info.webUrl || `http://${info.ip}:${info.port}/`;
+    this.elWebUrl.textContent = webUrl;
+
+    if (this.elQrImg) {
+      const qrSrc = makeQrDataUrl(webUrl);
+      if (qrSrc) {
+        this.elQrImg.src = qrSrc;
+        this.elQrImg.classList.remove('hidden');
+      } else {
+        this.elQrImg.classList.add('hidden');
+      }
+    }
+
+    if (this.elIpSelect && this.elIpSelectWrap) {
+      const ips = info.ips || [];
+      this.elIpSelectWrap.classList.toggle('hidden', ips.length < 2);
+      if (ips.length >= 2) {
+        this.elIpSelect.innerHTML = '';
+        for (const item of ips) {
+          const opt = document.createElement('option');
+          opt.value = item.address;
+          opt.textContent = `${item.name} · ${item.address}`;
+          opt.selected = item.address === info.ip;
+          this.elIpSelect.appendChild(opt);
+        }
+      }
+    }
+  }
+
   bindEvents() {
     this.$('vs-btn-close').addEventListener('click', () => this.closeModal());
     this.elName.addEventListener('change', () => {
@@ -95,27 +168,30 @@ export class VSUI {
       if (this.client.connected) this.client.updateProfile(this.profile);
     });
 
-    // Host Server button (Electron embedded server)
+    // Host Server button (Electron embedded single-port HTTP+WS server)
     this.elHostBtn.addEventListener('click', async () => {
       if (!this.desktop) {
-        this.setStatus('Hosten direkt in der App erfordert die Desktop-Version (.AppImage / .exe). Im Browser kannst du per Code/IP beitreten!', true);
+        this.setStatus('Hosten direkt in der App erfordert die Desktop-Version (.AppImage / .exe). Auf Handy/iPad einfach per QR-Code oder Link vom Host beitreten!', true);
         return;
       }
+      this.hideMixedBanner();
       this.setStatus('Starte integrierten VS-Server…');
       try {
         const info = await this.desktop.startServer({ roomName: `${this.profile.name}s RAUM` });
-        this.serverInfo = info;
-        this.elHostInfo.classList.remove('hidden');
-        this.elStopBtn.classList.remove('hidden');
-        this.elHostBtn.classList.add('hidden');
-        this.elJoinCodeBig.textContent = info.joinCode;
-        this.elHostIp.textContent = `${info.ip}:${info.port}`;
-        this.elWebUrl.textContent = info.webUrl || `http://${info.ip}:3849`;
-        this.setStatus(`Server aktiv! Verbinde Host…`);
-        // Auto-join our own embedded server as Host
+        this.updateHostPanel(info);
+        this.setStatus('Server aktiv! Verbinde Host…');
         this.client.connect(`127.0.0.1:${info.port}`, this.profile);
       } catch (err) {
         this.setStatus(`Fehler beim Starten: ${err?.message || err}`, true);
+      }
+    });
+
+    this.elIpSelect?.addEventListener('change', async () => {
+      if (!this.desktop?.switchIp) return;
+      const info = await this.desktop.switchIp(this.elIpSelect.value);
+      if (info?.running) {
+        this.updateHostPanel(info);
+        this.setStatus(`Netzwerk-Adresse gewechselt: ${info.ip}:${info.port} (neuer Code: ${info.joinCode})`);
       }
     });
 
@@ -139,7 +215,7 @@ export class VSUI {
     this.$('vs-btn-copy-url').addEventListener('click', () => {
       const url = this.elWebUrl.textContent;
       navigator.clipboard?.writeText(url).catch(() => {});
-      this.setStatus(`iPad-Link kopiert: ${url}`);
+      this.setStatus(`Link kopiert: ${url}`);
     });
 
     this.elJoinBtn.addEventListener('click', () => {
@@ -148,20 +224,34 @@ export class VSUI {
         this.setStatus('Bitte Beitrittscode oder IP:Port eingeben.', true);
         return;
       }
+      this.hideMixedBanner();
       this.setStatus('Verbinde…');
       this.client.connect(raw, this.profile);
     });
 
+    this.elJoinInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.elJoinBtn.click();
+      }
+    });
+
+    this.elThisHostBtn?.addEventListener('click', () => {
+      this.hideMixedBanner();
+      this.setStatus(`Verbinde mit ${location.host}…`);
+      this.client.connect(location.host, this.profile);
+    });
+
     this.elLanScanBtn.addEventListener('click', async () => {
       if (!this.desktop) {
-        this.setStatus('Automatische LAN-Suche läuft in der Desktop-App. Im Browser bitte Code oder Link nutzen.', true);
+        this.setStatus('Automatische LAN-Suche läuft in der Desktop-App. Im Browser bitte QR-Code oder Host-Link nutzen.', true);
         return;
       }
       this.setStatus('Suche Server im lokalen WLAN/LAN…');
       this.elLanList.innerHTML = '';
       const servers = await this.desktop.discoverLan();
       if (!servers.length) {
-        this.setStatus('Keine Server im WLAN gefunden — stelle sicher, dass der Host „VS HOSTEN“ gestartet hat.');
+        this.setStatus('Keine Server im WLAN gefunden — stelle sicher, dass der Host „SERVER STARTEN“ gedrückt hat.');
         return;
       }
       this.setStatus(`${servers.length} Server gefunden!`);
@@ -172,7 +262,9 @@ export class VSUI {
         row.innerHTML = `<strong>${s.roomName}</strong><span>${s.players}/${s.maxPlayers} · ${s.joinCode}</span>`;
         row.addEventListener('click', () => {
           this.elJoinInput.value = s.joinCode;
-          this.client.connect(`${s.ip}:${s.port}`, this.profile);
+          this.hideMixedBanner();
+          this.setStatus('Verbinde…');
+          this.client.connect(s.joinCode, this.profile);
         });
         this.elLanList.appendChild(row);
       }
@@ -208,7 +300,7 @@ export class VSUI {
     this.$('vs-btn-end-lobby').addEventListener('click', () => {
       this.vsEnd.classList.add('hidden');
       this.vsHud.classList.add('hidden');
-      this.client.backToLobby();
+      if (this.client.isHost) this.client.backToLobby();
       this.openModal();
       this.showLobbyView();
     });
@@ -220,8 +312,25 @@ export class VSUI {
     });
   }
 
+  hideMixedBanner() {
+    this.elMixedBanner?.classList.add('hidden');
+  }
+
+  showMixedBanner(httpUrl, host, port) {
+    if (this.elMixedLink) {
+      this.elMixedLink.href = httpUrl;
+      this.elMixedLink.textContent = `→ ${host}:${port} DIREKT ÖFFNEN`;
+    }
+    this.elMixedBanner?.classList.remove('hidden');
+    this.setStatus(
+      `HTTPS blockiert direkte WLAN-Verbindungen (Mixed Content). Tippe auf den Button unten, um ${host}:${port} über HTTP zu öffnen!`,
+      true,
+    );
+  }
+
   wireClient() {
     this.client.onWelcome = () => {
+      this.hideMixedBanner();
       this.setStatus('');
       this.showLobbyView();
     };
@@ -233,6 +342,15 @@ export class VSUI {
       this.vsEnd.classList.add('hidden');
       this.vsHud.classList.remove('hidden');
       if (this.onMatchStart) this.onMatchStart();
+    };
+    this.client.onReturnToLobby = () => {
+      this.vsEnd.classList.add('hidden');
+      this.vsHud.classList.add('hidden');
+      this.openModal();
+      this.showLobbyView();
+    };
+    this.client.onMixedContent = ({ httpUrl, host, port }) => {
+      this.showMixedBanner(httpUrl, host, port);
     };
     this.client.onError = (msg) => this.setStatus(msg, true);
     this.client.onClose = () => {
@@ -246,14 +364,17 @@ export class VSUI {
     this.elStatus.style.color = isError ? '#ff6b74' : '#2ee59d';
   }
 
-  openModal(prefillCode = '') {
+  openModal(prefillCode = '', { autoConnect = false } = {}) {
     this.modal.classList.remove('hidden');
     if (prefillCode) {
       this.elJoinInput.value = prefillCode;
-      this.setStatus(`Beitrittscode erkannt — tippe auf VERBINDEN!`);
-    }
-    if (!this.desktop) {
-      this.elHostBtn.querySelector('.host-sub')?.remove();
+      if (autoConnect && !this.client.connected) {
+        this.hideMixedBanner();
+        this.setStatus(`Verbinde automatisch mit ${prefillCode}…`);
+        this.client.connect(prefillCode, this.profile);
+      } else {
+        this.setStatus('Beitrittscode erkannt — tippe auf VERBINDEN!');
+      }
     }
     if (this.client.connected) this.showLobbyView();
     else this.showSetupView();
@@ -320,7 +441,6 @@ export class VSUI {
     const me = state.players.find((p) => p.id === myId);
     const rules = state.rules || {};
 
-    // Top-center match bar
     const remain = rules.timeLimitSec > 0 ? Math.max(0, Math.ceil(rules.timeLimitSec - state.matchTime)) : null;
     const timeStr = remain !== null
       ? `${String(Math.floor(remain / 60)).padStart(2, '0')}:${String(remain % 60).padStart(2, '0')}`
@@ -335,12 +455,10 @@ export class VSUI {
       this.elMatchBar.innerHTML = `<span>FFA · ${timeStr} · KILLS ${me?.kills || 0}/${rules.killLimit || '∞'}</span>`;
     }
 
-    // Killfeed
     this.elKillfeed.innerHTML = (state.killfeed || [])
       .map((f) => `<div class="kf-item" style="border-left-color:${f.color}">${f.text}</div>`)
       .join('');
 
-    // Respawn banner
     if (me && !me.alive && !state.matchOver) {
       this.elRespawnBanner.classList.remove('hidden');
       this.elRespawnBanner.textContent = `ABGESCHOSSEN — RESPAWN IN ${Math.max(0, me.respawnTimer).toFixed(1)}s`;
@@ -348,7 +466,6 @@ export class VSUI {
       this.elRespawnBanner.classList.add('hidden');
     }
 
-    // 3D-to-2D Nametags & mini HP bars over remote pilots
     const seen = new Set();
     for (const p of state.players) {
       if (p.id === myId || !p.alive) continue;
@@ -378,7 +495,6 @@ export class VSUI {
       }
     }
 
-    // Match over screen
     if (state.matchOver) {
       this.showMatchEnd(state);
     }
