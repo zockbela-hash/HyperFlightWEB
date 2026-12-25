@@ -8,11 +8,12 @@ Facettiertes Low-Poly-3D-Luftkampfspiel (Three.js + Electron + WebSocket VS-Serv
 - **4 Steuerungsmodi:** Maus + Tastatur, Nur Tastatur, Touch (Mobile/iPad mit frei verschieb- & skalierbarem Cockpit-Layout) sowie **Controller / Steam Deck** (native HTML5 Gamepad API).
 - **Control-Einstellungsmenü (`SETUP`):** Remapping für Tastatur & Controller, Empfindlichkeit, Totzone, Y-Invertierung und Live-Touch-Layout-Editor.
 - **Fotomodus (`P`):** Zeitstopp, 360°-Kamera (Tasten / Mausziehen / 1-Finger-Touch), Zoom (`E`/`Q` / Mausrad / 2-Finger-Pinch / Buttons), HUD ein/aus (`H`), PNG-Screenshot.
-- **Integrierter VS-Modus (1v1 bis 4v4):** Ein-Port-HTTP+WebSocket-Server (`3847`) direkt in der Desktop-App + **QR-Code**, bei jedem Start neuer **Beitrittscode** (`HF-XXXXX-XXXXX-XXXXX`), direkte `IP:Port`-Verbindung, Adapter-Auswahl & automatische LAN-Suche. Einstellbar: FFA/Teams, Spielerlimit, Kill-/Zeitlimit, Respawn-Zeit, KI-Gegner & Insel-SAMs.
+- **Roguelite & Modularer 3D-Kampfjet (v2.0.0):** 10 Slots × 3 Bauteil-Versionen (= 30 einzigartige 3D-Module mit eigenen Icons & Mechaniken), Minecraft-ähnliche XP-Orbs mit Verschmelzung, Level-Up-Auswahl mit XP-Sparen & Duplikat-Upgrade-Sets (Rot / Blau / Grün), Blaupausen-Werkstatt im Pausenmenü, zufällige 3D-Schwachstellen (`Super-HUD-Cockpit`), `Time-Booster` Zeitstopp, `Warp-Booster` Wurmlöcher, `Ant-missiles` Anti-Overkill-Schwarm, `Davy-Cone`, `Bomber-Body`, `Gunship`, Stratosphären-Flug ohne Höhenlimit (`Starship-thruster`) und umschaltbare Sekundärwaffen.
+- **Integrierter VS-Modus (1v1 bis 4v4):** Ein-Port-HTTP+WebSocket-Server (`3847`) direkt in der Desktop-App + **QR-Code**, bei jedem Start neuer **Beitrittscode** (`HF-XXXXX-XXXXX-XXXXX`), direkte `IP:Port`-Verbindung, Adapter-Auswahl & automatische LAN-Suche. Frei konfigurierbare 10-Slot-Loadouts + unendliche VS-Werkstatt (mit optionalem Host-Werkstatt-Limit), FFA/Teams, Spielerlimit, Kill-/Zeitlimit (inkl. **Unbegrenzt**), Respawn-Zeit, KI-Gegner & Insel-SAMs.
 
 ## Nutzung auf dem Steam Deck (Linux)
-1. `HyperFlightWEB-1.1.3.AppImage` herunterladen (aus GitHub Releases oder Google Drive `HyperflightWEB`).
-2. Ausführbar machen (`Eigenschaften → Berechtigungen → Als Programm ausführbar machen` oder `chmod +x HyperFlightWEB-1.1.3.AppImage`).
+1. `HyperFlightWEB-2.0.0.AppImage` herunterladen (aus GitHub Releases oder Google Drive `HyperflightWEB`).
+2. Ausführbar machen (`Eigenschaften → Berechtigungen → Als Programm ausführbar machen` oder `chmod +x HyperFlightWEB-2.0.0.AppImage`).
 3. In Steam als **Steam-fremdes Spiel hinzufügen**, im **Gaming Mode** das Controller-Layout auf **„Gamepad“** stellen und starten.
 
 ## Lokal entwickeln & bauen

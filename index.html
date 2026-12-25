@@ -20,6 +20,8 @@
   <body>
     <canvas id="game-canvas" aria-label="HyperFlightWEB 3D-Spielfeld"></canvas>
 
+    <div id="time-freeze-fx" class="time-freeze-fx hidden" aria-hidden="true"></div>
+
     <!-- In-Game Cockpit HUD -->
     <div id="hud" class="hidden">
       <div class="hud-top-bar">
@@ -38,16 +40,17 @@
               <div class="hud-stat">
                 <span class="hud-label">Hülle</span>
                 <div class="hp-pips" id="hud-hp"></div>
+                <div class="shield-bar-mini hidden" id="hud-shield-wrap"><div class="shield-bar-fill" id="hud-shield-fill"></div></div>
               </div>
               <div class="hud-stat">
-                <span class="hud-label">Raketen</span>
+                <span class="hud-label" id="lbl-sec-weapon">Sekundär</span>
                 <div class="missile-pips">
                   <div id="hud-missiles" style="display:flex;gap:4px;"></div>
-                  <span class="msl-cd" id="hud-missile-cd">MAX</span>
+                  <span class="msl-cd" id="hud-missile-cd">AUS</span>
                 </div>
               </div>
               <div class="hud-stat">
-                <span class="hud-label" id="lbl-lock-hint">Ziel [T]</span>
+                <span class="hud-label" id="lbl-lock-hint">Waffe [T]</span>
                 <span class="hud-value" id="hud-lock">AUS</span>
               </div>
               <div class="hud-stat">
@@ -66,6 +69,12 @@
                 <span class="hud-label">Welle</span>
                 <span class="hud-value cyan" id="hud-wave">1</span>
               </div>
+            </div>
+            <div class="hud-xp-row" id="hud-xp-bar-wrap">
+              <span class="hud-xp-lvl" id="hud-xp-lvl">LV 0</span>
+              <div class="hud-xp-track"><div class="hud-xp-fill" id="hud-xp-fill" style="width:0%"></div></div>
+              <span class="hud-xp-text" id="hud-xp-text">0 / 100 XP</span>
+              <span class="hud-xp-saved hidden" id="hud-xp-saved">+1 GESPART</span>
             </div>
           </div>
 
@@ -391,7 +400,7 @@
           <div class="annunciators">
             <span class="ann-lamp green">PWR OK</span>
             <span class="ann-lamp cyan">AVIONICS</span>
-            <span class="version-badge">v1.1.3</span>
+            <span class="version-badge">v2.0.0</span>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <button id="btn-perf-menu" class="cp-key" type="button" style="padding:4px 10px;font-size:10px;"><span class="btn-led amber"></span>PERF: AUS</button>
@@ -641,11 +650,32 @@
                         <option value="5">5 Sekunden</option>
                       </select>
                     </label>
+                    <label><span>Werkstatt-Limit</span>
+                      <select id="vs-rule-maxcap">
+                        <option value="0" selected>Unbegrenzt</option>
+                        <option value="3">Max. Stufe 3</option>
+                        <option value="5">Max. Stufe 5</option>
+                        <option value="10">Max. Stufe 10</option>
+                        <option value="20">Max. Stufe 20</option>
+                      </select>
+                    </label>
                     <label class="st-check"><input id="vs-rule-ai" type="checkbox" /><span>KI-Gegner aktiv</span></label>
                     <label class="st-check"><input id="vs-rule-sams" type="checkbox" checked /><span>Insel-SAMs aktiv</span></label>
                   </div>
                 </div>
               </div>
+
+              <!-- VS Modular Aircraft Loadout List + Unlimited Workshop -->
+              <div class="vs-box vs-loadout-box" style="margin-top:12px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                  <div class="st-section-title" style="margin:0;">MEIN MODULARER JET (BAUTEILE WÄHLEN)</div>
+                  <button id="vs-btn-workshop" class="cp-key primary" type="button" style="padding:7px 14px;font-size:11px;">
+                    <span class="btn-led green"></span>WERKSTATT (∞ SETS)
+                  </button>
+                </div>
+                <div id="vs-loadout-list" class="vs-loadout-grid"></div>
+              </div>
+
               <div style="margin-top:14px;display:flex;justify-content:flex-end;align-items:center;gap:12px;">
                 <span id="vs-wait-host" class="vs-note hidden">Warte darauf, dass der Host das Match startet…</span>
                 <button id="vs-btn-start-match" class="cp-key primary" type="button" style="padding:12px 26px;">
@@ -704,7 +734,7 @@
             <span class="ann-lamp amber">PAUSE</span>
             <span class="ann-lamp cyan">HOLD</span>
           </div>
-          <span class="version-badge">v1.1.3</span>
+          <span class="version-badge">v2.0.0</span>
         </div>
         <div class="mfd-bevel-frame">
           <div class="mfd-screen main-mfd" style="text-align:center;">
@@ -716,6 +746,7 @@
                 <span>WEITERFLIEGEN</span>
                 <span class="launch-sub" id="lbl-pause-resume-hint">ESC / START</span>
               </button>
+              <button id="btn-pause-workshop" class="cp-key primary" type="button"><span class="btn-led green"></span>WERKSTATT</button>
               <button id="btn-pause-settings" class="cp-key primary" type="button"><span class="btn-led cyan"></span>EINSTELLUNGEN (SETUP)</button>
               <button id="btn-pause-fullscreen" class="cp-key" type="button"><span class="btn-led cyan"></span>VOLLBILD AN/AUS</button>
               <button id="btn-pause-lobby" class="cp-key hidden" type="button"><span class="btn-led green"></span>ZUR VS-LOBBY</button>
@@ -723,6 +754,133 @@
               <button id="btn-pause-menu" class="cp-key danger" type="button"><span class="btn-led red"></span>HAUPTMENÜ</button>
             </div>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Roguelite Level-Up Upgrade Selection Modal -->
+    <section id="levelup-modal" class="overlay-screen hidden" style="z-index:45;">
+      <div class="cockpit-console levelup-panel">
+        <span class="rivet tl big"></span><span class="rivet tr big"></span><span class="rivet bl big"></span><span class="rivet br big"></span>
+        <div class="console-header-strip">
+          <div class="annunciators">
+            <span class="ann-lamp green">LEVEL UP</span>
+            <span class="ann-lamp cyan">MODUL-EINBAU</span>
+          </div>
+          <span class="version-badge">ROGUELITE</span>
+        </div>
+        <div class="mfd-bevel-frame">
+          <div class="mfd-screen main-mfd">
+            <div class="mfd-kicker" id="levelup-title">LEVEL-UP // SYSTEM-UPGRADE WÄHLEN</div>
+            <div class="lu-subtitle" id="levelup-sub">WÄHLE 1 VON 3 ZUFÄLLIGEN MODULEN ODER ÜBERSPRINGE UM XP ZU SPAREN</div>
+            <div id="levelup-cards" class="lu-cards-grid"></div>
+          </div>
+        </div>
+        <div class="console-bottom-deck" style="justify-content:space-between;">
+          <span class="vs-note" style="margin:0;">Bereits besetzte Slots werden automatisch zu Werkstatt-Upgrade-Sets umgewandelt.</span>
+          <button id="btn-levelup-skip" class="cp-key" type="button" style="padding:10px 18px;">
+            <span class="btn-led amber"></span>ÜBERSPRINGEN (XP SPAREN)
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Blueprint Workshop Modal (Page 2 Schematic: 10 Slot Callouts + Central Jet + Base Stat Liste) -->
+    <section id="workshop-modal" class="overlay-screen hidden" style="z-index:44;">
+      <div class="cockpit-console workshop-panel">
+        <span class="rivet tl big"></span><span class="rivet tr big"></span><span class="rivet bl big"></span><span class="rivet br big"></span>
+        <div class="console-header-strip">
+          <div class="annunciators">
+            <span class="ann-lamp green">WERKSTATT</span>
+            <span class="ann-lamp cyan" id="ws-cap-badge">MODUL-KALIBRIERUNG</span>
+          </div>
+          <div id="ws-sets-bar" class="ws-sets-bar"></div>
+        </div>
+        <div class="mfd-bevel-frame ws-mfd-scroll">
+          <div class="mfd-screen ws-grid-wrap">
+            <!-- Left 5 Part Callouts (Lufteinlass, Tank, Bewaffnung, Seitenruder, Höhenruder) -->
+            <div id="ws-col-left" class="ws-col"></div>
+
+            <!-- Center Top-Down Fighter-Jet Blueprint Schematic (matching Page 2 & Page 7) -->
+            <div class="ws-blueprint-center">
+              <div class="ws-bp-title">BAUTEIL-BLAUPAUSE</div>
+              <div class="ws-bp-stage">
+                <svg viewBox="0 0 220 340" class="ws-bp-svg" aria-hidden="true">
+                  <!-- Red Callout Guide Lines (Left) -->
+                  <g stroke="#ef4444" stroke-width="1.2" opacity="0.72" fill="none">
+                    <polyline points="0,42 42,42 82,118" />
+                    <polyline points="0,115 26,115 32,166" />
+                    <polyline points="0,178 44,178 58,184" />
+                    <polyline points="0,240 48,240 86,238" />
+                    <polyline points="0,300 44,300 62,256" />
+                    <!-- Red Callout Guide Lines (Right) -->
+                    <polyline points="220,38 164,38 124,42" />
+                    <polyline points="220,104 166,104 128,88" />
+                    <polyline points="220,172 178,172 146,162" />
+                    <polyline points="220,242 168,242 136,246" />
+                    <polyline points="220,305 162,305 126,306" />
+                  </g>
+                  <!-- Modular Top-Down Jet Silhouette -->
+                  <g stroke="#38bdf8" stroke-width="1.5" fill="rgba(22,52,86,0.55)">
+                    <!-- Nosecone -->
+                    <polygon points="110,12 122,52 98,52" fill="rgba(56,189,248,0.22)" />
+                    <line x1="110" y1="2" x2="110" y2="12" />
+                    <!-- Cockpit Section -->
+                    <polygon points="98,52 122,52 128,112 92,112" />
+                    <ellipse cx="110" cy="82" rx="8" ry="18" fill="rgba(56,242,255,0.32)" />
+                    <!-- Airvents L/R -->
+                    <polygon points="82,106 92,106 92,126 78,126" fill="rgba(59,130,246,0.3)" />
+                    <polygon points="128,106 138,106 142,126 128,126" fill="rgba(59,130,246,0.3)" />
+                    <!-- Main Body + Swept Wings -->
+                    <polygon points="92,112 128,112 128,214 92,214" />
+                    <polygon points="92,122 32,164 32,188 92,194" />
+                    <polygon points="128,122 188,164 188,188 128,194" />
+                    <!-- Wingtip Fuel Tank Pylons -->
+                    <rect x="24" y="156" width="8" height="36" rx="2" fill="rgba(34,197,94,0.28)" />
+                    <rect x="188" y="156" width="8" height="36" rx="2" fill="rgba(34,197,94,0.28)" />
+                    <!-- 3 Weapon Pylons per Wing -->
+                    <g fill="rgba(251,191,36,0.5)" stroke="#fbbf24" stroke-width="1">
+                      <rect x="46" y="168" width="3" height="22" /><rect x="60" y="164" width="3" height="24" /><rect x="74" y="160" width="3" height="26" />
+                      <rect x="143" y="160" width="3" height="26" /><rect x="157" y="164" width="3" height="24" /><rect x="171" y="168" width="3" height="22" />
+                    </g>
+                    <!-- Rear Tail & Twin Engines -->
+                    <polygon points="92,214 128,214 132,272 88,272" />
+                    <!-- Horizontal Pitch Rudders -->
+                    <polygon points="90,224 46,252 48,266 90,262" />
+                    <polygon points="130,224 174,252 172,266 130,262" />
+                    <!-- Twin Vertical Yaw Rudders -->
+                    <rect x="86" y="218" width="6" height="44" fill="rgba(129,140,248,0.45)" />
+                    <rect x="128" y="218" width="6" height="44" fill="rgba(129,140,248,0.45)" />
+                    <!-- Twin Nozzles + Afterburner Plumes -->
+                    <polygon points="92,272 106,272 104,284 94,284" fill="#334155" />
+                    <polygon points="114,272 128,272 126,284 116,284" fill="#334155" />
+                    <polygon points="94,286 104,286 99,332" fill="rgba(56,189,248,0.55)" stroke="#38bdf8" />
+                    <polygon points="116,286 126,286 121,332" fill="rgba(56,189,248,0.55)" stroke="#38bdf8" />
+                  </g>
+                </svg>
+                <div id="ws-blueprint-pins" class="ws-bp-pins"></div>
+              </div>
+              <div class="ws-bp-legend">
+                <span class="red">● ROT = Stat A</span>
+                <span class="blue">● BLAU = Stat B</span>
+                <span class="green">● GRÜN = Base</span>
+              </div>
+            </div>
+
+            <!-- Right 5 Part Callouts (Spitze, Cockpit, Hauptkörper, Heck+Triebwerke, Nachbrenner) -->
+            <div id="ws-col-right" class="ws-col"></div>
+
+            <!-- Far-Right Base Stat Liste (Green Upgrade Sets) -->
+            <div class="ws-base-panel">
+              <div class="ws-base-title">BASE STAT LISTE</div>
+              <div id="ws-col-base" class="ws-col"></div>
+            </div>
+          </div>
+        </div>
+        <div class="console-bottom-deck" style="justify-content:flex-end;">
+          <button id="btn-workshop-close" class="cp-key primary" type="button" style="padding:10px 22px;">
+            <span class="btn-led green"></span>WERKSTATT SCHLIESSEN
+          </button>
         </div>
       </div>
     </section>

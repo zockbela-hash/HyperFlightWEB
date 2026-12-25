@@ -29,7 +29,7 @@ export const PLAYER = {
   LOCK_MIN_DOT: 0.82,   // ~35° cone around reticle
   LOCK_TIME: 0.20,
   MIN_ALT: 2.2,         // soft ocean floor (no crash damage)
-  MAX_ALT: 155.0,
+  MAX_ALT: 500.0,
   DOUBLE_TAP_WINDOW: 0.28,
   RETICLE_SPEED: 3.2,
   RETICLE_RETURN_RATE: 8.0,

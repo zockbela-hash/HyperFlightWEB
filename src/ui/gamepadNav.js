@@ -47,6 +47,8 @@ export class GamepadMenuNavigator {
   /** Returns the topmost open modal container, or null if flying / no menu visible. */
   getActiveContainer() {
     const order = [
+      'levelup-modal',
+      'workshop-modal',
       'settings-modal',
       'pause-screen',
       'vs-end-screen',

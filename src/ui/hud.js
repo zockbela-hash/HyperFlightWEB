@@ -2,6 +2,7 @@
 
 import { PLAYER } from '../core/constants.js';
 import { vDot, vLen, vSub } from '../core/math3d.js';
+import { SECONDARY_META } from '../core/rogueliteCatalog.js';
 import { formatGamepadButton, formatKeyCode } from '../input/settings.js';
 
 const MODE_LABELS = {
@@ -25,11 +26,14 @@ export class GameHUD {
     this.touchUi = this.$('touch-ui');
     this.startScreen = this.$('start-screen');
     this.gameOverScreen = this.$('game-over-screen');
+    this.elTimeFreezeFx = this.$('time-freeze-fx');
 
     this.elScore = this.$('hud-score');
     this.elCombo = this.$('hud-combo');
     this.elHigh = this.$('hud-high');
     this.elHp = this.$('hud-hp');
+    this.elShieldWrap = this.$('hud-shield-wrap');
+    this.elShieldFill = this.$('hud-shield-fill');
     this.elMissiles = this.$('hud-missiles');
     this.elMissileCd = this.$('hud-missile-cd');
     this.elLock = this.$('hud-lock');
@@ -41,6 +45,12 @@ export class GameHUD {
     this.elModeBtn = this.$('hud-mode-btn');
     this.elModeLabel = this.$('hud-mode-label');
     this.elFooter = this.$('hud-footer');
+
+    this.elXpWrap = this.$('hud-xp-bar-wrap');
+    this.elXpLvl = this.$('hud-xp-lvl');
+    this.elXpFill = this.$('hud-xp-fill');
+    this.elXpText = this.$('hud-xp-text');
+    this.elXpSaved = this.$('hud-xp-saved');
 
     this.elBossWrap = this.$('boss-bar-wrap');
     this.elBossName = this.$('boss-name');
@@ -426,21 +436,52 @@ export class GameHUD {
     this.elCombo.textContent = `x${sim.combo}`;
     this.elHigh.textContent = String(sim.highScore).padStart(6, '0');
 
-    for (let i = 0; i < this.hpPips.length; i++) {
+    // Dynamic HP pips (caps visual pips cleanly at 12 and uses ratio if Big-Tank gives huge MaxHP)
+    const maxHp = Math.max(1, p.maxHp || PLAYER.MAX_HP);
+    const visPips = this.hpPips.length;
+    const filledPips = Math.ceil((Math.max(0, p.hp) / maxHp) * visPips);
+    for (let i = 0; i < visPips; i++) {
       const pip = this.hpPips[i];
       pip.className = 'hp-pip';
-      if (i < p.hp) pip.classList.add(p.hp <= 2 ? 'low' : 'full');
+      if (i < filledPips) pip.classList.add(p.hp <= maxHp * 0.3 ? 'low' : 'full');
     }
 
+    // Energy-Shield mini bar
+    if (this.elShieldWrap) {
+      const hasShield = (p.shieldMaxHp || 0) > 0;
+      this.elShieldWrap.classList.toggle('hidden', !hasShield);
+      if (hasShield && this.elShieldFill) {
+        const sr = Math.max(0, Math.min(1, (p.shieldHp || 0) / p.shieldMaxHp));
+        this.elShieldFill.style.width = `${(sr * 100).toFixed(0)}%`;
+        this.elShieldFill.style.background = sr > 0.55 ? '#38bdf8' : sr > 0.28 ? '#f59e0b' : '#ef4444';
+      }
+    }
+
+    // Selected Secondary Weapon & ammo/cooldown readout
+    const sec = p.selectedSecondary || 'none';
+    const secMeta = SECONDARY_META[sec] || SECONDARY_META.none;
+    this.elLock.textContent = p.lockEnabled && sec === 'homing' ? `${secMeta.label}+LOCK` : secMeta.label;
+    this.elLock.className = `hud-value ${sec !== 'none' ? 'emerald' : ''}`;
+
+    const showHomingPips = sec === 'homing' && (p.maxMissiles || 0) > 0;
     for (let i = 0; i < this.mslPips.length; i++) {
+      this.mslPips[i].style.display = showHomingPips ? '' : 'none';
       this.mslPips[i].classList.toggle('ready', i < p.missiles);
     }
-    this.elMissileCd.textContent = p.missiles < p.maxMissiles
-      ? `${Math.max(1, Math.ceil(PLAYER.MISSILE_RECHARGE_TIME - p.missileRecharge))}s`
-      : 'MAX';
-
-    this.elLock.textContent = p.lockEnabled ? 'AN' : 'AUS';
-    this.elLock.className = `hud-value ${p.lockEnabled ? 'emerald' : ''}`;
+    if (sec === 'homing') {
+      const reloadTime = sim.roguelite?.stats?.homingReload || PLAYER.MISSILE_RECHARGE_TIME;
+      this.elMissileCd.textContent = p.missiles < (p.maxMissiles || 2)
+        ? `${Math.max(1, Math.ceil(reloadTime - (p.missileRecharge || 0)))}s`
+        : 'BEREIT';
+    } else if (sec === 'ant') {
+      this.elMissileCd.textContent = (p.antCd || 0) > 0 ? `${p.antCd.toFixed(1)}s` : 'BEREIT';
+    } else if (sec === 'davy') {
+      this.elMissileCd.textContent = (p.davyCd || 0) > 0 ? `${p.davyCd.toFixed(1)}s` : 'BEREIT';
+    } else if (sec === 'bomber') {
+      this.elMissileCd.textContent = (p.bombCd || 0) > 0 ? `${p.bombCd.toFixed(1)}s` : 'BEREIT';
+    } else {
+      this.elMissileCd.textContent = p.lockEnabled ? 'LOCK AN' : 'AUS';
+    }
 
     if (p.flareCd <= 0) {
       this.elFlares.textContent = 'BEREIT';
@@ -456,10 +497,38 @@ export class GameHUD {
     this.elSpd.className = `hud-value ${p.speed < 18 ? 'coral' : p.speed > 65 ? 'cyan' : p.speed < 32 ? 'amber' : ''}`;
     this.elWave.textContent = sim.wave;
 
+    // XP progress bar (Singleplayer Roguelite only; hidden in VS)
+    if (this.elXpWrap) {
+      const showXp = !sim.isVS && Boolean(sim.roguelite);
+      this.elXpWrap.classList.toggle('hidden', !showXp);
+      if (showXp) {
+        const rs = sim.roguelite;
+        const req = rs.getNextThresholdXp();
+        const pct = Math.max(0, Math.min(100, (rs.xp / Math.max(1, req)) * 100));
+        this.elXpLvl.textContent = `LV ${rs.level}`;
+        this.elXpFill.style.width = `${pct.toFixed(1)}%`;
+        this.elXpText.textContent = `${Math.floor(rs.xp)} / ${req} XP`;
+        if (this.elXpSaved) {
+          this.elXpSaved.classList.toggle('hidden', rs.skippedLevels <= 0);
+          if (rs.skippedLevels > 0) this.elXpSaved.textContent = `+${rs.skippedLevels} GESPART`;
+        }
+      }
+    }
+
+    // Green Time-Freeze screen effect (when Time-Booster is active or frozen in VS!)
+    if (this.elTimeFreezeFx) {
+      const frozenVis = (p.timeFreezeTimer || 0) > 0 || Boolean(sim.timeFrozenByOther);
+      this.elTimeFreezeFx.classList.toggle('hidden', !frozenVis);
+    }
+
     // Status tags
     const tags = [];
     if (p.up[1] < -0.2) tags.push('<span class="status-tag amber">[RÜCKENFLUG]</span>');
     if (p.dodgeInvuln > 0) tags.push('<span class="status-tag cyan">[UNTREFFBAR]</span>');
+    if ((p.timeFreezeTimer || 0) > 0) tags.push(`<span class="status-tag emerald">[ZEITSTOPP ${p.timeFreezeTimer.toFixed(1)}s]</span>`);
+    if (sim.timeFrozenByOther) tags.push('<span class="status-tag coral">[EINGEFROREN!]</span>');
+    if ((p.heavyCharges || 0) > 0) tags.push(`<span class="status-tag amber">[HEAVY ${p.heavyCharges}×]</span>`);
+    if (p.pos[1] > 320) tags.push('<span class="status-tag cyan">[STRATOSPHÄRE]</span>');
     if (p.speed < 18.0) tags.push('<span class="status-tag coral">[STALL!]</span>');
     else if (p.speed > 65.0) tags.push('<span class="status-tag cyan">[BOOST]</span>');
     else if (p.speed < 32.0) tags.push('<span class="status-tag amber">[LANGSAM]</span>');
@@ -652,7 +721,7 @@ export class GameHUD {
     const cx = w / 2;
     const cy = h / 2;
     const maxR = cx - 4;
-    const range = 220.0;
+    const range = sim.roguelite?.stats?.radarRange || sim.radarRange || 220.0;
     const p = sim.plane;
 
     ctx.clearRect(0, 0, w, h);

@@ -16,10 +16,16 @@ import {
   vNorm,
   vSub,
 } from '../core/math3d.js';
+import {
+  SECONDARY_META,
+  XP_REWARDS,
+  enemyHasVisibleWeakspot,
+} from '../core/rogueliteCatalog.js';
 import { getIslandGroundHeight, getSurfaceType, getTileIsland } from '../core/terrain.js';
 import { SimEventBus } from './audioEvents.js';
 import {
   createBattleshipBoss,
+  createBomb,
   createEnemy,
   createEnemySAM,
   createExplosion,
@@ -30,9 +36,12 @@ import {
   createPlane,
   createProjectile,
   createWaterPlume,
+  createWormhole,
+  createXpOrb,
   createZeppelinBoss,
   resetEntityIds,
 } from './entities.js';
+import { RogueliteState } from './rogueliteState.js';
 
 function randRange(min, max) {
   return min + Math.random() * (max - min);
@@ -64,7 +73,9 @@ export class GameSimulation {
 
   reset() {
     resetEntityIds();
+    this.roguelite = new RogueliteState();
     this.plane = createPlane(1);
+    this.syncRogueliteToPlane({ init: true });
 
     this.camPos = [0.0, 34.0, -8.5];
     this.camRight = [1.0, 0.0, 0.0];
@@ -80,6 +91,9 @@ export class GameSimulation {
 
     this.projectiles = [];
     this.missiles = [];
+    this.bombs = [];
+    this.xpOrbs = [];
+    this.wormholes = [];
     this.enemySams = [];
     this.flares = [];
     this.explosions = [];
@@ -104,6 +118,7 @@ export class GameSimulation {
     this.prevToggleLock = false;
     this.prevMissileBtn = false;
     this.prevFlareBtn = false;
+    this.prevBoostBtn = false;
     this.prevPhotoBtn = false;
     this.prevHudBtn = false;
 
@@ -137,6 +152,196 @@ export class GameSimulation {
     }
   }
 
+  /** Synchronizes computed Roguelite stats & loadout flags onto this.plane cleanly. */
+  syncRogueliteToPlane({ init = false, onLevelUp = false } = {}) {
+    const p = this.plane;
+    const st = this.roguelite.stats;
+    const prevMaxHp = p.maxHp || PLAYER.MAX_HP;
+    p.maxHp = st.maxHp;
+    if (init) {
+      p.hp = st.maxHp;
+    } else if (st.maxHp > prevMaxHp) {
+      p.hp = Math.min(p.maxHp, p.hp + (st.maxHp - prevMaxHp));
+    }
+    if (onLevelUp && st.hasBigTank) {
+      const heal = Math.max(3, Math.round(p.maxHp * 0.35));
+      p.hp = Math.min(p.maxHp, p.hp + heal);
+      this.showMsg(`BIG-TANK LEVEL-HEILUNG (+${heal} HP)!`, 1.4);
+    }
+
+    const prevShieldMax = p.shieldMaxHp || 0;
+    p.shieldMaxHp = st.shieldMaxHp;
+    if (st.hasEnergyShield && st.shieldMaxHp > prevShieldMax) {
+      p.shieldHp = Math.min(st.shieldMaxHp, (p.shieldHp || 0) + (st.shieldMaxHp - prevShieldMax));
+    } else if (!st.hasEnergyShield) {
+      p.shieldHp = 0;
+    }
+
+    if (st.hasHeavyCockpit) {
+      if (p.heavyCharges === 0 && !this._heavyInitialized) {
+        p.heavyCharges = st.deathSaves;
+        this._heavyInitialized = true;
+      } else {
+        p.heavyCharges = Math.min(st.deathSaves, p.heavyCharges);
+      }
+    } else {
+      p.heavyCharges = 0;
+      this._heavyInitialized = false;
+    }
+
+    // Radar-Cone makes Lock-On permanently active (cannot be turned off once equipped!)
+    p.lockEnabled = Boolean(st.hasRadarCone);
+    if (!p.lockEnabled) {
+      p.lockedTargetId = null;
+      p.lockTimer = 0;
+    }
+    p.maxMissiles = st.hasHoming ? PLAYER.MAX_MISSILES : 0;
+    if (st.hasHoming && p.missiles === 0 && !this._homingInitialized) {
+      p.missiles = PLAYER.MAX_MISSILES;
+      this._homingInitialized = true;
+    } else if (!st.hasHoming) {
+      p.missiles = 0;
+      this._homingInitialized = false;
+    }
+    p.selectedSecondary = this.roguelite.selectedSecondary;
+  }
+
+  /** Drops slowly falling XP orbs with Minecraft-style proximity merging so huge drops never lag. */
+  spawnXpDrop(pos, kind, bossLevel = 1) {
+    const baseXp = XP_REWARDS[kind] || 10;
+    const totalXp = (kind === 'zeppelin' || kind === 'battleship')
+      ? Math.round(baseXp * (1 + (bossLevel - 1) * 0.35))
+      : baseXp;
+
+    // Split large drops into at most 3-4 chunky orbs, never dozens of tiny ones
+    const chunks = totalXp >= 100 ? 4 : totalXp >= 35 ? 2 : 1;
+    const perOrb = Math.round(totalXp / chunks);
+
+    for (let i = 0; i < chunks; i++) {
+      const ox = pos[0] + randRange(-2.5, 2.5);
+      const oy = Math.max(3.5, pos[1] + randRange(0.5, 3.0));
+      const oz = pos[2] + randRange(-2.5, 2.5);
+
+      // Minecraft-style merge into any nearby existing orb (< 18m)
+      let merged = false;
+      for (const orb of this.xpOrbs) {
+        if (!orb.alive) continue;
+        const d = Math.hypot(orb.pos[0] - ox, orb.pos[1] - oy, orb.pos[2] - oz);
+        if (d < 18.0) {
+          orb.value += perOrb;
+          orb.life = Math.max(orb.life, 40.0);
+          merged = true;
+          break;
+        }
+      }
+      if (!merged) {
+        if (this.xpOrbs.length >= 42) {
+          // Hard cap: fold into nearest existing orb to guarantee 0 lag
+          this.xpOrbs[0].value += perOrb;
+        } else {
+          this.xpOrbs.push(createXpOrb([ox, oy, oz], perOrb));
+        }
+      }
+    }
+  }
+
+  updateXpOrbs(dt) {
+    const p = this.plane;
+    const st = this.roguelite.stats;
+    const magnetR = st.xpPickupRadius || 16;
+
+    for (const orb of this.xpOrbs) {
+      if (!orb.alive) continue;
+      orb.age += dt;
+      orb.life -= dt;
+      if (orb.life <= 0) {
+        orb.alive = false;
+        continue;
+      }
+
+      // Slow fall toward sea level, gently hovering just above water
+      orb.vel[0] *= Math.max(0, 1 - 2.0 * dt);
+      orb.vel[2] *= Math.max(0, 1 - 2.0 * dt);
+      if (orb.pos[1] > 4.0) {
+        orb.vel[1] = Math.max(-4.5, orb.vel[1] - 4.8 * dt);
+      } else {
+        orb.vel[1] = Math.sin(orb.age * 3.0) * 0.6;
+        orb.pos[1] = Math.max(3.2, orb.pos[1]);
+      }
+
+      const toP = vSub(p.pos, orb.pos);
+      const dist = vLen(toP);
+      if (dist < 6.8) {
+        orb.alive = false;
+        const res = this.roguelite.addXp(orb.value);
+        this.events.emit('xp_pickup', { amount: res.gain, totalXp: this.roguelite.xp });
+        if (res.triggered) {
+          this.events.emit('level_up', { picks: this.roguelite.pendingPicks });
+        }
+        continue;
+      }
+      if (dist < magnetR) {
+        const pullSpd = p.speed + 42.0 + (1.0 - dist / magnetR) * 65.0;
+        const dir = vNorm(toP);
+        orb.pos = vAdd(orb.pos, vMul(dir, pullSpd * dt));
+      } else {
+        orb.pos = vAdd(orb.pos, vMul(orb.vel, dt));
+      }
+    }
+
+    // Periodic Minecraft-style merge of close orbs while falling
+    for (let i = 0; i < this.xpOrbs.length; i++) {
+      const a = this.xpOrbs[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < this.xpOrbs.length; j++) {
+        const b = this.xpOrbs[j];
+        if (!b.alive) continue;
+        if (vLen(vSub(a.pos, b.pos)) < 8.5) {
+          a.value += b.value;
+          b.alive = false;
+        }
+      }
+    }
+    this.xpOrbs = this.xpOrbs.filter((o) => o.alive);
+  }
+
+  /** Computes world position of an enemy/boss random 3D weakspot. */
+  getWeakspotWorldPos(target) {
+    const ws = target.weakspot;
+    if (!ws) return target.pos;
+    const [lx, ly, lz] = ws.local;
+    const right = target.right || [1, 0, 0];
+    const up = target.up || [0, 1, 0];
+    const fwd = target.fwd || [0, 0, 1];
+    return [
+      target.pos[0] + right[0] * lx + up[0] * ly + fwd[0] * lz,
+      target.pos[1] + right[1] * lx + up[1] * ly + fwd[1] * lz,
+      target.pos[2] + right[2] * lx + up[2] * ly + fwd[2] * lz,
+    ];
+  }
+
+  /** Applies Super-HUD-Cockpit CRIT bonus if hitPos lands inside the target's glowing weakspot. */
+  computeWeakspotDamage(target, hitPos, baseDamage) {
+    const st = this.roguelite.stats;
+    if (!st.hasSuperHud || !target.weakspot) return { dmg: baseDamage, crit: false };
+    if (!enemyHasVisibleWeakspot(target.kind, st.weakspotTier)) return { dmg: baseDamage, crit: false };
+    const wsPos = this.getWeakspotWorldPos(target);
+    const dist = vLen(vSub(hitPos, wsPos));
+    if (dist <= target.weakspot.radius + 1.8) {
+      return { dmg: baseDamage * st.critMultiplier, crit: true };
+    }
+    return { dmg: baseDamage, crit: false };
+  }
+
+  onEnemyKilled(e) {
+    const st = this.roguelite.stats;
+    this.addScore(e.points);
+    this.spawnXpDrop(e.pos, e.kind, 1);
+    if (st.hasCollectorTank && st.hpPerKill > 0) {
+      this.plane.hp = Math.min(this.plane.maxHp, this.plane.hp + st.hpPerKill);
+    }
+  }
+
   showMsg(msg, duration = 1.5) {
     this.flashMsg = msg;
     this.flashTimer = duration;
@@ -165,10 +370,18 @@ export class GameSimulation {
     const newWave = 1 + Math.floor(this.kills / ENEMIES.KILLS_PER_WAVE);
     if (newWave > this.wave) {
       this.wave = newWave;
+      // armoured-airvent: +30% compound interest on banked XP every new wave!
+      const interestRes = this.roguelite.onWaveAdvance();
+      if (interestRes.interest > 0) {
+        this.showMsg(`WELLE ${this.wave}! ARMOURED-AIRVENT +${interestRes.interest} XP!`, 2.2);
+      }
+      if (interestRes.triggered) {
+        this.events.emit('level_up', { picks: this.roguelite.pendingPicks });
+      }
       if (this.wave >= this.nextBossWave && this.boss === null) {
         this.spawnBoss();
       } else {
-        this.showMsg(`WELLE ${this.wave}!`, 2.0);
+        if (interestRes.interest <= 0) this.showMsg(`WELLE ${this.wave}!`, 2.0);
         this.events.emit('wave_up', { wave: this.wave });
       }
     }
@@ -277,6 +490,21 @@ export class GameSimulation {
   // -----------------------------------------------------
   startTrick(kind) {
     const p = this.plane;
+    const st = this.roguelite.stats;
+
+    if ((kind === 'roll_left' || kind === 'roll_right') && !st.hasBarrelRoll) {
+      this.showMsg('SEITENRUDER-MODUL BENÖTIGT (ROLLE)', 0.9);
+      return;
+    }
+    if (kind === 'cobra' && !st.hasDrift) {
+      this.showMsg('VEKTORING-THRUSTER BENÖTIGT (DRIFT)', 0.9);
+      return;
+    }
+    if (kind === 'turn180' && !st.hasTurn180) {
+      this.showMsg('HÖHENRUDER-MODUL BENÖTIGT (180°)', 0.9);
+      return;
+    }
+
     p.trick = kind;
     p.trickTimer = 0.0;
     p.trickBaseFwd = [...p.fwd];
@@ -286,9 +514,9 @@ export class GameSimulation {
     p.retY = 0.0;
 
     if (kind === 'roll_left' || kind === 'roll_right') {
-      p.trickDuration = TRICKS.ROLL_DURATION;
-      p.trickCd = TRICKS.ROLL_CD;
-      p.dodgeInvuln = TRICKS.ROLL_DODGE_INVULN;
+      p.trickDuration = st.rollDuration;
+      p.trickCd = st.rollCd;
+      p.dodgeInvuln = st.rollInvuln;
       this.showMsg('AUSWEICHROLLE! (UNTREFFBAR)', 0.9);
     } else if (kind === 'cobra') {
       p.trickDuration = TRICKS.COBRA_DURATION;
@@ -299,11 +527,11 @@ export class GameSimulation {
       p.cobraRecovering = false;
       p.sinkVel = 0.0;
       p.dodgeInvuln = TRICKS.COBRA_DODGE_INVULN;
-      this.showMsg('KVOCHUR’S BELL! (S HALTEN = DAUERDRIFT)', 1.3);
+      this.showMsg('COBRA-DRIFT AKTIV!', 1.1);
     } else if (kind === 'turn180') {
-      p.trickDuration = TRICKS.TURN180_DURATION;
-      p.trickCd = TRICKS.TURN180_CD;
-      p.dodgeInvuln = TRICKS.TURN180_DODGE_INVULN;
+      p.trickDuration = st.turn180Duration;
+      p.trickCd = st.turn180Cd;
+      p.dodgeInvuln = st.turn180Invuln;
       this.showMsg('180°-SCHNELLWENDE!', 0.9);
     }
     this.events.emit('trick', { kind });
@@ -644,40 +872,69 @@ export class GameSimulation {
       }
     }
 
-    p.boosting = Boolean(inp.boost && !inp.brake);
+    const st = this.roguelite.stats;
+    const boostPressed = Boolean(inp.boost && !inp.brake);
+    const boostJust = boostPressed && !this.prevBoostBtn;
+    this.prevBoostBtn = boostPressed;
+
+    p.boosting = Boolean(boostPressed && st.hasPlasmaBooster);
     p.braking = Boolean(inp.brake && !inp.boost);
     p.firing = Boolean(inp.shoot);
 
+    // Warp-Booster & Time-Booster trigger on Boost key press!
+    if (boostJust && st.hasWarpBooster) {
+      if (p.warpCd <= 0) {
+        this.triggerWarpBooster();
+      } else {
+        this.showMsg(`WARP LÄDT (${p.warpCd.toFixed(1)}s)`, 0.7);
+      }
+    } else if (boostJust && st.hasTimeBooster) {
+      if (p.timeFreezeCd <= 0) {
+        p.timeFreezeTimer = st.timeDuration;
+        p.timeFreezeCd = st.timeCd;
+        p.boosterActiveFlash = st.timeDuration;
+        this.showMsg(`ZEITSTOPP AKTIV (${st.timeDuration.toFixed(1)}s)!`, 1.4);
+        this.events.emit('time_freeze', { active: true, duration: st.timeDuration });
+      } else {
+        this.showMsg(`ZEIT-BOOST LÄDT (${p.timeFreezeCd.toFixed(1)}s)`, 0.7);
+      }
+    }
+
     // Throttle outside active Cobra drift
     if (p.trick !== 'cobra') {
-      let targetSpd = PLAYER.SPEED_CRUISE;
-      if (p.boosting) targetSpd = PLAYER.SPEED_BOOST;
-      else if (p.braking) targetSpd = PLAYER.SPEED_BRAKE;
-      p.speed += (targetSpd - p.speed) * Math.min(1.0, 5.0 * dt);
+      let targetSpd = st.cruiseSpeed;
+      if (p.boosting) targetSpd = st.boostMaxSpeed;
+      else if (p.braking) targetSpd = st.brakeSpeed;
+      const accelRate = p.boosting ? 5.0 * st.boostAccelScale : 5.0;
+      p.speed += (targetSpd - p.speed) * Math.min(1.0, accelRate * dt);
     }
 
     this.fovX = this.baseFovX * (1.0 - (p.speed - 48.0) * 0.0022);
     this.fovY = this.fovX * 0.48;
 
-    // Twin Autocannon Bullets with Muzzle Flash & subtle sparse gunsmoke wisps
+    // Autocannon (2 base barrels, or 8 barrels with Gattling-reinforcement!)
     if (inp.shoot && p.shootCd <= 0.0) {
-      // In 'chase' mode, fire straight from the aircraft's nose (real green crosshair!)
       const aimDir = (p.trick !== null || p.controlStyle === 'chase') ? p.fwd : this.getAimDir();
       const aimTarget = vAdd(p.pos, vMul(aimDir, 95.0));
-      const bulletSpeed = p.speed + 205.0;
+      const bulletSpeed = (p.speed + 205.0) * st.bulletSpeedScale;
+      const barrels = st.hasGatling
+        ? [-2.24, -1.68, -1.12, -0.72, 0.72, 1.12, 1.68, 2.24]
+        : [-0.72, 0.72];
 
-      for (const side of [-1.45, 1.45]) {
-        const muzzle = vAdd(vAdd(p.pos, vMul(p.right, side)), vMul(p.fwd, 1.85));
+      for (const side of barrels) {
+        const muzzle = vAdd(vAdd(p.pos, vMul(p.right, side)), vMul(p.fwd, 1.65));
         const rawDir = vNorm(vSub(aimTarget, muzzle));
+        const spreadAmt = st.hasGatling ? 0.018 : 0.011;
         const spread = vAdd(
           rawDir,
-          vAdd(vMul(p.right, randRange(-0.011, 0.011)), vMul(p.up, randRange(-0.011, 0.011))),
+          vAdd(vMul(p.right, randRange(-spreadAmt, spreadAmt)), vMul(p.up, randRange(-spreadAmt, spreadAmt))),
         );
         const vel = vMul(vNorm(spread), bulletSpeed);
-        this.projectiles.push(createProjectile('player', muzzle, vel, 2.1, 'player_bullet'));
-        if (Math.random() < 0.42) {
-          this.addParticle(muzzle, vAdd(vMul(p.fwd, p.speed * 0.55 + 4.0), [randRange(-1, 1), randRange(-0.5, 0.8), randRange(-1, 1)]), 'gunsmoke', 0.14);
-        }
+        this.projectiles.push(createProjectile('player', muzzle, vel, 2.2, 'player_bullet', st.gunDamage));
+      }
+      if (Math.random() < 0.35) {
+        const mPos = vAdd(p.pos, vMul(p.fwd, 1.8));
+        this.addParticle(mPos, vAdd(vMul(p.fwd, p.speed * 0.55 + 4.0), [randRange(-1, 1), randRange(-0.5, 0.8), randRange(-1, 1)]), 'gunsmoke', 0.14);
       }
       p.muzzleFlashTimer = 0.075;
       p.muzzleSide = p.muzzleSide ? 0 : 1;
@@ -685,47 +942,362 @@ export class GameSimulation {
       this.events.emit('bullet', { pos: p.pos });
     }
 
-    // Manual Lock-On Toggle (T)
+    // Secondary Weapon Cycling (Y on Controller / T on Keyboard / Touch button)
+    // Includes neutral 'none' position; Radar-Cone keeps Lock-On permanently ON once installed!
+    p.lockEnabled = Boolean(st.hasRadarCone);
     if (inp.toggleLock && !this.prevToggleLock) {
-      p.lockEnabled = !p.lockEnabled;
-      p.lockedTargetId = null;
-      p.lockTimer = 0.0;
-      this.showMsg(p.lockEnabled ? 'ZIELERFASSUNG AN!' : 'ZIELERFASSUNG AUS', 1.1);
-      this.events.emit('lock_toggle', { enabled: p.lockEnabled });
+      const nextSec = this.roguelite.cycleSecondary();
+      p.selectedSecondary = nextSec;
+      const label = SECONDARY_META[nextSec]?.label || nextSec.toUpperCase();
+      this.showMsg(`SEKUNDÄRWAFFE: ${label}`, 1.0);
+      this.events.emit('lock_toggle', { enabled: nextSec !== 'none', weapon: nextSec });
     }
     this.prevToggleLock = Boolean(inp.toggleLock);
 
-    // Homing Missile (B)
+    // Fire currently selected Secondary Weapon (RMB / B / R1 / Touch)
     if (inp.missile && !this.prevMissileBtn) {
-      if (p.missiles > 0 && p.missileCd <= 0.0) {
-        p.missiles -= 1;
-        p.missileCd = PLAYER.MISSILE_CD;
-        const aimDir = p.trick !== null ? p.fwd : this.getAimDir();
-        const launchPos = vSub(p.pos, vMul(p.up, 0.7));
-        const tgt = p.lockEnabled ? this.getTargetById(p.lockedTargetId) : null;
-        if (tgt && p.lockTimer >= PLAYER.LOCK_TIME) {
-          this.missiles.push(createHomingMissile(launchPos, aimDir, tgt.id));
-          this.showMsg('RAKETE ABGEFEUERT! (ZIEL ERFASST)', 1.0);
-          this.events.emit('missile_launch', { locked: true });
-        } else {
-          this.missiles.push(createHomingMissile(launchPos, aimDir, null));
-          this.showMsg('UNGELENKTE RAKETE ABGEFEUERT!', 1.0);
-          this.events.emit('missile_launch', { locked: false });
-        }
-      } else if (p.missiles === 0) {
-        this.showMsg('KEINE RAKETEN! LÄDT NACH...', 0.9);
-      }
+      this.fireSecondaryWeapon();
     }
     this.prevMissileBtn = Boolean(inp.missile);
 
-    // Flares (G)
+    // Flares (G) — always available on Level 0 base jet
     if (inp.flare && !this.prevFlareBtn) {
       if (p.flareCd <= 0.0) {
-        p.flareCd = PLAYER.FLARE_CD;
+        p.flareCd = st.flareCd;
         this.deployFlares();
       }
     }
     this.prevFlareBtn = Boolean(inp.flare);
+  }
+
+  triggerWarpBooster() {
+    const p = this.plane;
+    const st = this.roguelite.stats;
+    const startPos = [...p.pos];
+    this.wormholes.push(createWormhole(vAdd(startPos, vMul(p.fwd, 4.5)), p.fwd, 1.05));
+
+    // Step forward safely, keeping clear of island peaks & sea floor
+    const dest = vAdd(p.pos, vMul(p.fwd, st.warpDist));
+    const groundY = getIslandGroundHeight(dest[0], dest[2]);
+    const minY = groundY !== null ? groundY + 12.0 : PLAYER.MIN_ALT + 4.0;
+    dest[1] = Math.max(minY, dest[1]);
+    if (Number.isFinite(st.maxAlt)) dest[1] = Math.min(st.maxAlt, dest[1]);
+
+    p.pos = dest;
+    this.camPos = vSub(dest, vMul(this.camFwd, CAMERA.BASE_DIST));
+    p.dodgeInvuln = Math.max(p.dodgeInvuln, 0.75);
+    p.warpCd = st.warpCd;
+    p.boosterActiveFlash = 0.85;
+    this.wormholes.push(createWormhole(dest, p.fwd, 1.05));
+    this.showMsg(`WARP-SPRUNG (${Math.round(st.warpDist)}m)!`, 1.0);
+    this.events.emit('warp_jump', { pos: dest });
+  }
+
+  fireSecondaryWeapon() {
+    const p = this.plane;
+    const st = this.roguelite.stats;
+    const sec = p.selectedSecondary || 'none';
+    if (sec === 'none') return;
+
+    const aimDir = (p.trick !== null || p.controlStyle === 'chase') ? p.fwd : this.getAimDir();
+
+    if (sec === 'homing' && st.hasHoming) {
+      if (p.missiles > 0 && p.missileCd <= 0.0) {
+        p.missiles -= 1;
+        p.missileCd = PLAYER.MISSILE_CD;
+        const launchPos = vSub(p.pos, vMul(p.up, 0.7));
+        const tgt = (st.hasRadarCone && p.lockEnabled) ? this.getTargetById(p.lockedTargetId) : null;
+        const locked = Boolean(tgt && p.lockTimer >= PLAYER.LOCK_TIME);
+        this.missiles.push(createHomingMissile(launchPos, aimDir, locked ? tgt.id : null, 122.0, {
+          kind: 'homing',
+          damage: st.homingDamage,
+          turnRate: 4.6,
+        }));
+        this.showMsg(locked ? 'HOMING-RAKETE! (LOCK)' : 'UNGELENKTE RAKETE (RADAR-CONE FEHLT)', 1.0);
+        this.events.emit('missile_launch', { locked });
+      } else if (p.missiles <= 0) {
+        this.showMsg('HOMING-RAKETEN LADEN NACH...', 0.8);
+      }
+      return;
+    }
+
+    if (sec === 'ant' && st.hasAntMissiles) {
+      if (p.antCd > 0) {
+        this.showMsg(`ANT-SCHWARM LÄDT (${p.antCd.toFixed(1)}s)`, 0.8);
+        return;
+      }
+      p.antCd = st.antReload;
+      const count = st.antCount;
+      const antDmg = 2.5;
+
+      // Smart Anti-Overkill Allocation: sort living targets by distance, assign just enough missiles to cover HP!
+      const candidates = [];
+      for (const e of this.enemies) {
+        if (e.alive && !e.crashing) {
+          candidates.push({ id: e.id, dist: vLen(vSub(e.pos, p.pos)), remHp: e.hp });
+        }
+      }
+      if (this.boss && this.boss.alive) {
+        candidates.push({ id: this.boss.id, dist: vLen(vSub(this.boss.pos, p.pos)), remHp: this.boss.hp });
+      }
+      candidates.sort((a, b) => a.dist - b.dist);
+
+      for (let i = 0; i < count; i++) {
+        let targetId = null;
+        for (const c of candidates) {
+          if (c.remHp > 0) {
+            targetId = c.id;
+            c.remHp -= antDmg;
+            break;
+          }
+        }
+        // If all visible enemies already have lethal missiles assigned, spread remaining onto nearest living target
+        if (targetId === null && candidates.length > 0) {
+          targetId = candidates[i % candidates.length].id;
+        }
+        const side = (i % 2 === 0 ? -1 : 1) * (1.1 + (i % 3) * 0.55);
+        const launchPos = vAdd(p.pos, vAdd(vMul(p.right, side), vMul(p.up, -0.35)));
+        const spreadDir = vNorm(vAdd(
+          aimDir,
+          vAdd(vMul(p.right, randRange(-0.28, 0.28)), vMul(p.up, randRange(-0.18, 0.24))),
+        ));
+        this.missiles.push(createHomingMissile(launchPos, spreadDir, targetId, 112.0, {
+          kind: 'ant',
+          damage: antDmg,
+          turnRate: 6.4,
+          life: 6.0,
+        }));
+      }
+      this.showMsg(`ANT-SCHWARM GESTARTET (${count}× RAKETEN)!`, 1.2);
+      this.events.emit('missile_launch', { locked: true, swarm: true });
+      return;
+    }
+
+    if (sec === 'davy' && st.hasDavyCone) {
+      if (p.davyCd > 0) {
+        this.showMsg(`DAVY-RAKETE LÄDT (${p.davyCd.toFixed(1)}s)`, 0.8);
+        return;
+      }
+      p.davyCd = st.davyCd;
+      const launchPos = vAdd(p.pos, vMul(p.fwd, 2.8));
+      const tgt = (st.hasRadarCone && p.lockEnabled && p.lockTimer >= PLAYER.LOCK_TIME) ? this.getTargetById(p.lockedTargetId) : null;
+      this.missiles.push(createHomingMissile(launchPos, aimDir, tgt ? tgt.id : null, 88.0, {
+        kind: 'davy',
+        damage: st.davyDamage,
+        splashRadius: st.davyRadius,
+        turnRate: 2.2,
+        life: 7.0,
+      }));
+      this.showMsg('DAVY-RIESENRAKETE ABGEFEUERT!', 1.3);
+      this.events.emit('davy_launch', { pos: launchPos });
+      return;
+    }
+
+    if (sec === 'bomber' && st.hasBomberBody) {
+      if (p.bombCd > 0) {
+        this.showMsg(`BOMBENKLAPPE LÄDT (${p.bombCd.toFixed(1)}s)`, 0.8);
+        return;
+      }
+      p.bombCd = st.bombCd;
+      p.bombQueue = st.bombCount;
+      p.bombDropTimer = 0.0;
+      this.showMsg(`BOMBING RUN (${st.bombCount}× BOMBEN)!`, 1.2);
+      this.events.emit('bomb_drop', { count: st.bombCount });
+    }
+  }
+
+  /** Updates passive & automatic module systems (shields, tanks, bomb-run drops, 2-Seated turret, AC-130 Gunship). */
+  updateAutoSystems(dt, worldDt) {
+    const p = this.plane;
+    const st = this.roguelite.stats;
+
+    if (p.warpCd > 0) p.warpCd = Math.max(0, p.warpCd - dt);
+    if (p.timeFreezeCd > 0) p.timeFreezeCd = Math.max(0, p.timeFreezeCd - dt);
+    if (p.timeFreezeTimer > 0) {
+      p.timeFreezeTimer = Math.max(0, p.timeFreezeTimer - dt);
+      if (p.timeFreezeTimer <= 0) this.events.emit('time_freeze', { active: false });
+    }
+    if (p.davyCd > 0) p.davyCd = Math.max(0, p.davyCd - dt);
+    if (p.bombCd > 0) p.bombCd = Math.max(0, p.bombCd - dt);
+    if (p.antCd > 0) p.antCd = Math.max(0, p.antCd - dt);
+    if (p.boosterActiveFlash > 0) p.boosterActiveFlash = Math.max(0, p.boosterActiveFlash - dt);
+
+    // Converter-tank passive HP regeneration
+    if (st.hasConverterTank && st.hpRegenPerSec > 0 && p.hp < p.maxHp) {
+      p.hp = Math.min(p.maxHp, p.hp + st.hpRegenPerSec * dt);
+    }
+
+    // Energy-Shield regeneration
+    if (st.hasEnergyShield && p.shieldMaxHp > 0) {
+      if (p.shieldRegenDelay > 0) {
+        p.shieldRegenDelay = Math.max(0, p.shieldRegenDelay - dt);
+      } else if (p.shieldHp < p.shieldMaxHp) {
+        p.shieldHp = Math.min(p.shieldMaxHp, p.shieldHp + st.shieldRegen * dt);
+      }
+    }
+
+    // Heavy-Cockpit death-save charge recovery
+    if (st.hasHeavyCockpit && p.heavyCharges < st.deathSaves) {
+      p.heavyReloadTimer += dt;
+      if (p.heavyReloadTimer >= st.heavyReload) {
+        p.heavyReloadTimer = 0;
+        p.heavyCharges += 1;
+        this.showMsg('HEAVY-COCKPIT SCHUTZ BEREIT!', 1.1);
+      }
+    } else {
+      p.heavyReloadTimer = 0;
+    }
+
+    // Bomber-Body sequential bomb drops
+    if (p.bombQueue > 0) {
+      p.bombDropTimer -= dt;
+      if (p.bombDropTimer <= 0) {
+        p.bombDropTimer = 0.14;
+        p.bombQueue -= 1;
+        const dropPos = vSub(p.pos, vMul(p.up, 1.3));
+        const vel = vAdd(vMul(p.fwd, p.speed * 0.72), [randRange(-2, 2), -8.0, randRange(-2, 2)]);
+        this.bombs.push(createBomb('player', dropPos, vel, 12.0, 20.0));
+        this.events.emit('bomb_drop', { single: true });
+      }
+    }
+
+    // 2-Seated-Cockpit automated rear defensive turret (targets enemy planes behind/around!)
+    if (st.hasTwoSeated) {
+      p.rearTurretCd = Math.max(0, p.rearTurretCd - dt);
+      if (p.rearTurretCd <= 0) {
+        let best = null;
+        let bestD = 125.0;
+        for (const e of this.enemies) {
+          if (!e.alive || e.crashing) continue;
+          if (e.kind !== 'fighter' && e.kind !== 'ace') continue;
+          const rel = vSub(e.pos, p.pos);
+          const d = vLen(rel);
+          if (d < bestD && vDot(vNorm(rel), p.fwd) < 0.35) {
+            bestD = d;
+            best = e;
+          }
+        }
+        if (best) {
+          p.rearTurretCd = st.rearTurretCd;
+          const origin = vAdd(p.pos, vAdd(vMul(p.up, 0.55), vMul(p.fwd, -0.5)));
+          const dir = vNorm(vSub(best.pos, origin));
+          this.projectiles.push(createProjectile('player', origin, vMul(dir, 170.0), 1.6, 'player_bullet', st.rearTurretDmg));
+        }
+      }
+    }
+
+    // Gunship AC-130 automated side howitzers + gatlings firing downward at surface/lower targets!
+    if (st.hasGunship) {
+      p.gunshipCd = Math.max(0, p.gunshipCd - dt);
+      if (p.gunshipCd <= 0) {
+        const groundTargets = [];
+        for (const e of this.enemies) {
+          if (!e.alive || e.crashing) continue;
+          if (e.pos[1] < p.pos[1] + 6.0) {
+            const d = vLen(vSub(e.pos, p.pos));
+            if (d < 165.0) groundTargets.push({ target: e, dist: d });
+          }
+        }
+        if (this.boss && this.boss.alive && this.boss.pos[1] < p.pos[1] + 20.0) {
+          const d = vLen(vSub(this.boss.pos, p.pos));
+          if (d < 190.0) groundTargets.push({ target: this.boss, dist: d });
+        }
+        if (groundTargets.length > 0) {
+          groundTargets.sort((a, b) => a.dist - b.dist);
+          p.gunshipCd = st.gunshipCd;
+          // Fire 2 howitzer shells (left + right) & 2 rapid gatling rounds toward closest targets below!
+          for (let i = 0; i < 4; i++) {
+            const pick = groundTargets[i % groundTargets.length].target;
+            const side = i % 2 === 0 ? -1.0 : 1.0;
+            const isHowitzer = i < 2;
+            const origin = vAdd(p.pos, vAdd(vMul(p.right, side * 1.1), vMul(p.up, -0.75)));
+            const dir = vNorm(vSub(pick.pos, origin));
+            const spd = isHowitzer ? 125.0 : 175.0;
+            const dmg = isHowitzer ? st.gunshipDmg * 1.25 : st.gunshipDmg * 0.45;
+            this.projectiles.push(createProjectile('player', origin, vMul(dir, spd), 2.4, isHowitzer ? 'boss_titan' : 'player_bullet', dmg));
+          }
+          this.events.emit('gunship_fire', { pos: p.pos });
+        }
+      }
+    }
+
+    // Update falling bombs
+    for (const bm of this.bombs) {
+      if (!bm.alive) continue;
+      bm.life -= dt;
+      if (bm.life <= 0) {
+        bm.alive = false;
+        continue;
+      }
+      bm.prevPos = [...bm.pos];
+      bm.vel[1] -= 34.0 * dt;
+      bm.pos = vAdd(bm.pos, vMul(bm.vel, dt));
+
+      const gY = getIslandGroundHeight(bm.pos[0], bm.pos[2]);
+      const floorY = gY !== null ? gY : 0.3;
+      let detonate = bm.pos[1] <= floorY;
+      if (!detonate && this.boss && this.boss.alive && vLen(vSub(bm.pos, this.boss.pos)) < (this.boss.radius || 12) + 4) {
+        detonate = true;
+      }
+      if (!detonate) {
+        for (const e of this.enemies) {
+          if (e.alive && vLen(vSub(bm.pos, e.pos)) < (e.kind === 'boat' ? 10 : 5.5)) {
+            detonate = true;
+            break;
+          }
+        }
+      }
+      if (detonate) {
+        bm.alive = false;
+        this.applyAreaExplosionDamage(bm.pos, bm.splashRadius, bm.damage);
+      }
+    }
+    this.bombs = this.bombs.filter((b) => b.alive);
+
+    // Update Warp wormholes
+    for (const wh of this.wormholes) wh.timer -= dt;
+    this.wormholes = this.wormholes.filter((wh) => wh.timer > 0);
+  }
+
+  /** Deals AoE splash damage to enemies & boss (used by Davy-Cone giant rocket & Bomber-Body bombs). */
+  applyAreaExplosionDamage(center, radius, damage) {
+    const scale = Math.min(4.2, Math.max(1.8, radius / 12.0));
+    this.spawnExplosionFx(center, scale, 0.95);
+    if (center[1] <= 3.5) {
+      const surf = getSurfaceType(center[0], center[2]);
+      if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
+        this.spawnWaterSplash(center, true, radius >= 24);
+      } else {
+        this.spawnLandImpact(center, true);
+      }
+    }
+    if (this.boss && this.boss.alive) {
+      const b = this.boss;
+      const segA = vSub(b.pos, vMul(b.fwd, b.halfLen));
+      const segB = vAdd(b.pos, vMul(b.fwd, b.halfLen));
+      if (distPointToSegment(center, segA, segB) < radius + (b.radius || b.halfW || 8)) {
+        b.hp -= damage;
+        b.hitFlash = 0.25;
+        if (b.hp <= 0) this.destroyBoss();
+      }
+    }
+    for (const e of this.enemies) {
+      if (!e.alive || e.crashing) continue;
+      if (vLen(vSub(e.pos, center)) <= radius + (e.kind === 'boat' ? 10 : 4)) {
+        e.hp -= damage;
+        e.hitFlash = 0.2;
+        if (e.hp <= 0) {
+          this.onEnemyKilled(e);
+          if (e.kind === 'boat') {
+            e.alive = false;
+            this.spawnShipDestructionFx(e);
+          } else {
+            e.alive = false;
+            this.spawnExplosionFx(e.pos, 1.7);
+          }
+        }
+      }
+    }
   }
 
   deployFlares() {
@@ -769,6 +1341,8 @@ export class GameSimulation {
     if (this.photoMode) return;
 
     const p = this.plane;
+    const st = this.roguelite.stats;
+    const worldDt = p.timeFreezeTimer > 0 ? 0.0 : dt;
     this.timeElapsed += dt;
 
     if (this.flashTimer > 0) this.flashTimer -= dt;
@@ -786,9 +1360,12 @@ export class GameSimulation {
     if (p.dodgeInvuln > 0) p.dodgeInvuln -= dt;
     if (p.trickCd > 0) p.trickCd -= dt;
 
-    if (p.missiles < p.maxMissiles) {
+    this.updateAutoSystems(dt, worldDt);
+    this.updateXpOrbs(dt);
+
+    if (st.hasHoming && p.missiles < p.maxMissiles) {
       p.missileRecharge += dt;
-      if (p.missileRecharge >= PLAYER.MISSILE_RECHARGE_TIME) {
+      if (p.missileRecharge >= st.homingReload) {
         p.missileRecharge = 0.0;
         p.missiles += 1;
         this.showMsg('RAKETE NACHGELADEN!', 1.2);
@@ -832,44 +1409,43 @@ export class GameSimulation {
         const holdingDrift = Boolean(inp.down || inp.cobraHold);
         if (!p.cobraRecovering) {
           if (holdingDrift || p.trickTimer < 0.55) {
-            // Brief initial Cobra nose-up kick (~38 deg) so tapping Cobra feels dramatic without vertical gimbal lock
             if (p.trickTimer < 0.28) {
               const kickAng = -2.35 * dt;
               p.fwd = rotateAxis(p.fwd, p.right, kickAng);
               p.up = rotateAxis(p.up, p.right, kickAng);
             }
 
-            const bleedRate = !inp.boost ? 15.0 : 8.5;
+            // Vektoring-thruster Drift-Energiebehalt reduces braking deceleration during drift!
+            const bleedRate = (!inp.boost ? 15.0 : 8.5) / Math.max(0.5, st.driftRetentionScale);
             p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - bleedRate * dt);
+            const ag = st.driftAgilityScale * st.turnRateScale;
 
-            // TRUE INDEPENDENT LOCAL 3-AXIS CONTROL (Pitch around p.right, Yaw around p.up, Roll around p.fwd):
-            // 1) PITCH (Up/Down or Stick Y) — note: on pure keyboard, holding S keeps drift active without diving
             const pitchIn = inp.useDirectAim
               ? (Math.abs(inp.aimY) > 0.12 ? clamp(inp.aimY, -1.0, 1.0) : 0.0)
               : (inp.up ? 1.0 : 0.0);
             if (pitchIn !== 0.0) {
-              const pitchAng = -pitchIn * 2.5 * dt;
+              const pitchAng = -pitchIn * 2.5 * ag * dt;
               p.fwd = rotateAxis(p.fwd, p.right, pitchAng);
               p.up = rotateAxis(p.up, p.right, pitchAng);
             }
 
-            // 2) YAW (Left/Right or Stick X) — ALWAYS swings nose left/right across the wings (local p.up!)
             const yawIn = inp.useDirectAim
               ? (Math.abs(inp.aimX) > 0.12 ? clamp(inp.aimX, -1.0, 1.0) : 0.0)
               : ((inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0));
             if (yawIn !== 0.0) {
-              const yawAng = yawIn * 2.35 * dt;
+              const yawAng = yawIn * 2.35 * ag * dt;
               p.fwd = rotateAxis(p.fwd, p.up, yawAng);
               p.right = rotateAxis(p.right, p.up, yawAng);
             }
 
-            // 3) ROLL (Q/E or R-Stick / L3/R3) — ALWAYS banks wings around fuselage (local p.fwd!)
             const rollIn = (inp.rollL ? 1.0 : 0.0) - (inp.rollR ? 1.0 : 0.0);
             if (rollIn !== 0.0) {
-              const rollAng = rollIn * 3.1 * dt;
+              const rollAng = rollIn * 3.1 * ag * dt;
               p.up = rotateAxis(p.up, p.fwd, rollAng);
               p.right = rotateAxis(p.right, p.fwd, rollAng);
             }
+            p.turnInputX = yawIn;
+            p.turnInputY = pitchIn;
 
             orthonormalize(p);
 
@@ -892,11 +1468,10 @@ export class GameSimulation {
             p.trickTimer = 0.0;
           }
         } else {
-          // Smoothly blend momentum vector into wherever the pilot aimed the nose during the drift!
           const blend = 1.0 - Math.exp(-6.5 * dt);
           p.driftVec = vNorm(vLerp(p.driftVec, p.fwd, blend));
           p.sinkVel *= Math.exp(-7.0 * dt);
-          p.speed = Math.min(PLAYER.SPEED_CRUISE, p.speed + 38.0 * dt);
+          p.speed = Math.min(st.cruiseSpeed, p.speed + 38.0 * dt);
           const driftMove = vSub(vMul(p.driftVec, p.speed), [0.0, p.sinkVel, 0.0]);
           p.pos = vAdd(p.pos, vMul(driftMove, dt));
           if (vDot(p.driftVec, p.fwd) > 0.96 || p.trickTimer > 0.55) {
@@ -907,7 +1482,6 @@ export class GameSimulation {
           }
         }
 
-        // Keep persistent chase target circle aligned with nose during/after drift
         const df = vNorm(p.fwd);
         p.chaseDir = [...df];
         p.chaseYaw = Math.atan2(df[0], df[2]);
@@ -939,7 +1513,6 @@ export class GameSimulation {
         }
 
         p.pos = vAdd(p.pos, vMul(p.fwd, p.speed * 0.72 * dt));
-        // Rotate persistent chase target circle 180° with the aircraft so it never snaps back!
         const tf = vNorm(p.fwd);
         p.chaseDir = [...tf];
         p.chaseYaw = Math.atan2(tf[0], tf[2]);
@@ -956,15 +1529,16 @@ export class GameSimulation {
 
       orthonormalize(p);
     } else {
+      const tr = st.turnRateScale || 1.0;
       if (p.controlStyle === 'chase') {
-        // Autonomous War Thunder / Turret Instructor: fly aircraft straight toward persistent 3D p.chaseDir!
         const desiredDir = p.chaseDir ? vNorm(p.chaseDir) : [...p.fwd];
         const localX = vDot(desiredDir, p.right);
         const localY = vDot(desiredDir, p.up);
+        p.turnInputX = clamp(localX * 2.0, -1, 1);
+        p.turnInputY = clamp(localY * 2.0, -1, 1);
 
-        // Agile pitch & yaw rates chasing the red target circle
-        const pitchRate = clamp(localY * 5.8, -3.5, 3.5);
-        const yawRate = clamp(localX * 4.4, -2.7, 2.7);
+        const pitchRate = clamp(localY * 5.8 * tr, -3.5 * tr, 3.5 * tr);
+        const yawRate = clamp(localX * 4.4 * tr, -2.7 * tr, 2.7 * tr);
 
         if (Math.abs(pitchRate) > 1e-4) {
           const ang = -pitchRate * dt;
@@ -977,7 +1551,6 @@ export class GameSimulation {
           p.right = rotateAxis(p.right, p.up, ang);
         }
 
-        // Authentic War Thunder auto-bank: roll wings into the turn, level out smoothly once aligned
         if (!inp.rollL && !inp.rollR && Math.abs(p.fwd[1]) < 0.88) {
           const horizRight = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
           const horizUp = vCross(p.fwd, horizRight);
@@ -994,9 +1567,11 @@ export class GameSimulation {
         const aimDir = this.getAimDir();
         const localX = vDot(aimDir, p.right);
         const localY = vDot(aimDir, p.up);
+        p.turnInputX = clamp(localX * 2.2, -1, 1);
+        p.turnInputY = clamp(localY * 2.2, -1, 1);
 
-        const pitchRate = localY * 4.8;
-        const yawRate = localX * 3.8;
+        const pitchRate = localY * 4.8 * tr;
+        const yawRate = localX * 3.8 * tr;
 
         if (Math.abs(pitchRate) > 1e-4) {
           const ang = -pitchRate * dt;
@@ -1028,7 +1603,6 @@ export class GameSimulation {
 
       orthonormalize(p);
 
-      // Gentle sink when very slow (airbrake)
       if (p.speed < PLAYER.SPEED_SINK_THRESH) {
         p.sinkVel = Math.min(10.0, p.sinkVel + (PLAYER.SPEED_SINK_THRESH - p.speed) * 0.6 * dt);
       } else {
@@ -1037,7 +1611,6 @@ export class GameSimulation {
 
       p.pos = vAdd(p.pos, vSub(vMul(p.fwd, p.speed * dt), [0.0, p.sinkVel * dt, 0.0]));
 
-      // High-speed wingtip contrails
       if (p.speed > 72.0 && Math.random() < 0.65) {
         for (const side of [-1.9, 1.9]) {
           const wingP = vAdd(p.pos, vAdd(vMul(p.right, side), vMul(p.fwd, -1.0)));
@@ -1046,7 +1619,6 @@ export class GameSimulation {
       }
 
       if (p.controlStyle === 'chase') {
-        // War Thunder / Tank-Turret Camera: camera looks smoothly at the persistent red target circle with level horizon!
         const camGoal = p.chaseDir ? vNorm(vLerp(p.fwd, p.chaseDir, 0.72)) : p.fwd;
         const camLerp = 1.0 - Math.exp(-10.0 * dt);
         this.camFwd = vNorm(vLerp(this.camFwd, camGoal, camLerp));
@@ -1089,7 +1661,7 @@ export class GameSimulation {
       return;
     }
 
-    // Water contact: NO crash damage, splashes + soft recovery
+    // Water contact: NO crash damage, splashes + soft recovery; Starship-thruster removes MAX_ALT!
     if (p.pos[1] < PLAYER.MIN_ALT) {
       const surf = getSurfaceType(p.pos[0], p.pos[2]);
       if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
@@ -1110,15 +1682,15 @@ export class GameSimulation {
         }
       }
       p.pos[1] = PLAYER.MIN_ALT;
-    } else if (p.pos[1] > PLAYER.MAX_ALT) {
-      p.pos[1] = PLAYER.MAX_ALT;
+    } else if (Number.isFinite(st.maxAlt) && p.pos[1] > st.maxAlt) {
+      p.pos[1] = st.maxAlt;
     }
 
     // -----------------------------------------------------
-    // 3. Manual Target Lock-On
+    // 3. Target Lock-On (ALWAYS active once Radar-Cone is installed!)
     // -----------------------------------------------------
-    if (p.lockEnabled) {
-      const aimDir = this.getAimDir();
+    if (p.lockEnabled && st.hasRadarCone) {
+      const aimDir = p.controlStyle === 'chase' ? p.fwd : this.getAimDir();
       const candidates = [];
       for (const e of this.enemies) {
         if (e.alive && !e.crashing) candidates.push(e);
@@ -1127,10 +1699,11 @@ export class GameSimulation {
 
       let best = null;
       let bestDot = PLAYER.LOCK_MIN_DOT;
+      const maxLockDist = st.lockRange || PLAYER.LOCK_MAX_DIST;
       for (const cand of candidates) {
         const rel = vSub(cand.pos, p.pos);
         const d = vLen(rel);
-        if (d > PLAYER.LOCK_MIN_DIST && d < PLAYER.LOCK_MAX_DIST) {
+        if (d > PLAYER.LOCK_MIN_DIST && d < maxLockDist) {
           const dtVal = vDot(vNorm(rel), aimDir);
           if (dtVal > bestDot) {
             bestDot = dtVal;
@@ -1172,14 +1745,14 @@ export class GameSimulation {
     }
 
     // -----------------------------------------------------
-    // 5. Boss Update
+    // 5. Boss Update (frozen when Time-Booster is active!)
     // -----------------------------------------------------
-    if (this.boss && this.boss.alive) {
+    if (this.boss && this.boss.alive && worldDt > 0) {
       const b = this.boss;
-      b.age += dt;
-      if (b.hitFlash > 0) b.hitFlash -= dt;
-      b.shootTimer -= dt;
-      b.spawnEscortTimer -= dt;
+      b.age += worldDt;
+      if (b.hitFlash > 0) b.hitFlash -= worldDt;
+      b.shootTimer -= worldDt;
+      b.spawnEscortTimer -= worldDt;
 
       if (b.hp < b.maxHp * 0.55 && Math.random() < 0.35) {
         const smokeP = vAdd(b.pos, vMul(b.fwd, randRange(-b.halfLen * 0.6, b.halfLen * 0.6)));
@@ -1190,7 +1763,7 @@ export class GameSimulation {
       const updateBossTurrets = (shotSpd, barrelLen, style, baseCd) => {
         if (!b.turrets) return;
         for (const t of b.turrets) {
-          t.cd -= dt;
+          t.cd -= worldDt;
           if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 3.8);
           if (t.flash > 0) t.flash = Math.max(0, t.flash - dt);
 
@@ -1215,7 +1788,7 @@ export class GameSimulation {
           t.yaw += clamp(dyaw, -2.2 * dt, 2.2 * dt);
           t.pitch += clamp(desiredPitch - t.pitch, -1.6 * dt, 1.6 * dt);
 
-          const maxRange = b.kind === 'zeppelin' ? 195.0 : 225.0;
+          const maxRange = Math.min(b.kind === 'zeppelin' ? 195.0 : 225.0, st.hasStealth ? st.stealthDist : 9999);
           if (t.cd <= 0 && distT < maxRange && Math.abs(dyaw) < 0.75) {
             t.cd = baseCd + Math.random() * 0.55;
             t.recoil = 1.0;
@@ -1236,10 +1809,10 @@ export class GameSimulation {
       if (b.kind === 'zeppelin') {
         const toP = vSub([p.pos[0], b.pos[1], p.pos[2]], b.pos);
         const dHoriz = vLen(toP);
-        if (dHoriz > 115.0) b.fwd = vNorm(vLerp(b.fwd, vNorm(toP), 0.35 * dt));
-        else b.fwd = rotateAxis(b.fwd, [0.0, 1.0, 0.0], 0.18 * dt);
+        if (dHoriz > 115.0) b.fwd = vNorm(vLerp(b.fwd, vNorm(toP), 0.35 * worldDt));
+        else b.fwd = rotateAxis(b.fwd, [0.0, 1.0, 0.0], 0.18 * worldDt);
         b.right = vNorm(vCross([0.0, 1.0, 0.0], b.fwd));
-        b.pos = vAdd(b.pos, vMul(b.fwd, b.speed * dt));
+        b.pos = vAdd(b.pos, vMul(b.fwd, b.speed * worldDt));
 
         updateBossTurrets(80.0, 4.6, 'boss_goliath', Math.max(1.2, 2.2 - this.zepLevel * 0.1));
 
@@ -1251,23 +1824,32 @@ export class GameSimulation {
         const segA = vSub(b.pos, vMul(b.fwd, b.halfLen));
         const segB = vAdd(b.pos, vMul(b.fwd, b.halfLen));
         if (distPointToSegment(p.pos, segA, segB) < b.radius + 1.8) {
-          this.damagePlayer('ZEPPELIN-KOLLISION!');
+          if (st.hasBulletpoint && vDot(p.fwd, vNorm(vSub(b.pos, p.pos))) > 0.35) {
+            b.hp -= st.ramDamage;
+            b.hitFlash = 0.28;
+            this.spawnExplosionFx(p.pos, 2.2);
+            this.showMsg(`RAMMANGRIFF! -${Math.round(st.ramDamage)} HP`, 1.2);
+            if (b.hp <= 0) this.destroyBoss();
+            if (Math.random() > st.ramSelfReduce) this.damagePlayer('RAMM-RÜCKSTOSS!');
+          } else {
+            this.damagePlayer('ZEPPELIN-KOLLISION!');
+          }
           const push = vNorm(vSub(p.pos, b.pos));
-          p.pos = vAdd(p.pos, vMul(push, 8.0));
+          p.pos = vAdd(p.pos, vMul(push, 10.0));
         }
       } else {
         const ahead = vAdd(b.pos, vMul(b.fwd, 48.0));
         const aheadSurf = getSurfaceType(ahead[0], ahead[2]);
         if (aheadSurf !== 'water' && aheadSurf !== 'lagoon') {
-          b.fwd = rotateAxis(b.fwd, [0.0, 1.0, 0.0], 1.4 * dt);
+          b.fwd = rotateAxis(b.fwd, [0.0, 1.0, 0.0], 1.4 * worldDt);
         } else {
           const toP = vSub([p.pos[0], 0.0, p.pos[2]], b.pos);
           const dHoriz = vLen(toP);
-          if (dHoriz > 140.0) b.fwd = vNorm(vLerp(b.fwd, vNorm(toP), 0.28 * dt));
-          else b.fwd = rotateAxis(b.fwd, [0.0, 1.0, 0.0], 0.14 * dt);
+          if (dHoriz > 140.0) b.fwd = vNorm(vLerp(b.fwd, vNorm(toP), 0.28 * worldDt));
+          else b.fwd = rotateAxis(b.fwd, [0.0, 1.0, 0.0], 0.14 * worldDt);
         }
         b.right = vNorm(vCross([0.0, 1.0, 0.0], b.fwd));
-        b.pos = vAdd(b.pos, vMul(b.fwd, b.speed * dt));
+        b.pos = vAdd(b.pos, vMul(b.fwd, b.speed * worldDt));
 
         updateBossTurrets(86.0, 6.8, 'boss_titan', Math.max(1.35, 2.4 - this.shipLevel * 0.12));
 
@@ -1279,25 +1861,52 @@ export class GameSimulation {
         const segA = vSub(b.pos, vMul(b.fwd, b.halfLen));
         const segB = vAdd(b.pos, vMul(b.fwd, b.halfLen));
         if (p.pos[1] < 13.5 && distPointToSegment([p.pos[0], 0.0, p.pos[2]], segA, segB) < b.halfW + 2.5) {
-          this.damagePlayer('SCHIFFS-KOLLISION!');
-          p.pos[1] = 17.0;
+          if (st.hasBulletpoint) {
+            b.hp -= st.ramDamage;
+            b.hitFlash = 0.28;
+            this.spawnExplosionFx(p.pos, 2.2);
+            this.showMsg(`RAMMANGRIFF! -${Math.round(st.ramDamage)} HP`, 1.2);
+            if (b.hp <= 0) this.destroyBoss();
+            if (Math.random() > st.ramSelfReduce) this.damagePlayer('RAMM-RÜCKSTOSS!');
+          } else {
+            this.damagePlayer('SCHIFFS-KOLLISION!');
+          }
+          p.pos[1] = 18.0;
         }
       }
     }
 
     // -----------------------------------------------------
-    // 6. Regular Enemies
+    // 6. Regular Enemies (frozen when Time-Booster is active!)
     // -----------------------------------------------------
-    this.spawnTimer -= dt;
-    const maxEnemies = this.boss ? 5 : Math.min(13, 6 + this.wave * 2);
-    if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
-      this.spawnEnemy();
-      this.spawnTimer = Math.max(0.7, 2.0 - this.wave * 0.1);
+    if (worldDt > 0) {
+      this.spawnTimer -= worldDt;
+      const maxEnemies = this.boss ? 5 : Math.min(13, 6 + this.wave * 2);
+      if (this.spawnTimer <= 0 && this.enemies.length < maxEnemies) {
+        this.spawnEnemy();
+        this.spawnTimer = Math.max(0.7, 2.0 - this.wave * 0.1);
+      }
     }
 
     for (const e of this.enemies) {
       if (!e.alive) continue;
-      e.age += dt;
+      if (worldDt <= 0) {
+        // Still allow Bulletpoint-Cone ramming during Time-Stop!
+        const dFrozen = vLen(vSub(p.pos, e.pos));
+        if (dFrozen < (e.kind === 'boat' ? 7.5 : 5.2)) {
+          if (st.hasBulletpoint) {
+            e.hp -= st.ramDamage;
+            this.spawnExplosionFx(e.pos, 1.5);
+            if (e.hp <= 0) {
+              this.onEnemyKilled(e);
+              e.alive = false;
+              if (e.kind === 'boat') this.spawnShipDestructionFx(e);
+            }
+          }
+        }
+        continue;
+      }
+      e.age += worldDt;
       e.shootTimer -= dt;
       if (e.hitFlash > 0) e.hitFlash -= dt;
 
@@ -1455,7 +2064,7 @@ export class GameSimulation {
         t.yaw += clamp(dyaw, -2.8 * dt, 2.8 * dt);
         t.pitch += clamp(dpitch, -2.2 * dt, 2.2 * dt);
 
-        if (e.shootTimer <= 0 && distT > 18.0 && distT < 155.0 && Math.abs(dyaw) < 0.35 && Math.abs(dpitch) < 0.35) {
+        if (e.shootTimer <= 0 && distT > 18.0 && distT < Math.min(155.0, st.hasStealth ? st.stealthDist : 9999) && Math.abs(dyaw) < 0.35 && Math.abs(dpitch) < 0.35) {
           e.shootTimer = Math.max(1.25, 2.9 - this.wave * 0.1) + randRange(0.0, 0.9);
           t.recoil = 1.0;
           t.flash = 0.14;
@@ -1470,8 +2079,11 @@ export class GameSimulation {
         }
       }
 
+      const stealthVisible = !st.hasStealth || dist <= st.stealthDist;
       if (e.kind === 'sam') {
+        // Stealth-thruster completely prevents enemy SAM lock-ons!
         if (
+          !st.hasStealth &&
           e.shootTimer <= 0 &&
           dist > ENEMIES.SAM_MIN_RANGE &&
           dist < ENEMIES.SAM_MAX_RANGE &&
@@ -1484,19 +2096,18 @@ export class GameSimulation {
           this.addParticle(launchP, [0.0, 4.0, 0.0], 'smoke', 0.9);
           this.events.emit('sam_launch', { pos: launchP });
         }
-      } else if (e.kind === 'bunker' && e.shootTimer <= 0 && dist > 18.0 && dist < 155.0) {
+      } else if (e.kind === 'bunker' && stealthVisible && e.shootTimer <= 0 && dist > 18.0 && dist < 155.0) {
         e.shootTimer = Math.max(1.1, 2.8 - this.wave * 0.1) + randRange(0.0, 1.0);
         const shotSpd = 70.0;
         const firePos = [e.pos[0], e.pos[1] + 2.2, e.pos[2]];
         const leadPos = vAdd(p.pos, vMul(p.fwd, p.speed * (dist / shotSpd) * 0.6));
         const shotDir = vNorm(vSub(leadPos, firePos));
         this.projectiles.push(createProjectile('enemy', firePos, vMul(shotDir, shotSpd), 3.4, 'enemy_ship'));
-      } else if ((e.kind === 'fighter' || e.kind === 'ace') && e.shootTimer <= 0 && e.aiState === 'approach' && dist > 18.0 && dist < 155.0) {
+      } else if ((e.kind === 'fighter' || e.kind === 'ace') && stealthVisible && e.shootTimer <= 0 && e.aiState === 'approach' && dist > 18.0 && dist < 155.0) {
         const shotSpd = 80.0;
         const firePos = vAdd(e.pos, vMul(e.fwd, 2.8));
         const leadPos = vAdd(p.pos, vMul(p.fwd, p.speed * (dist / shotSpd) * 0.55));
         const aimDir = vNorm(vSub(leadPos, firePos));
-        // Only shoot when the enemy aircraft's nose is genuinely pointed at the player (~21.5° cone)
         if (vDot(e.fwd, aimDir) >= 0.93) {
           e.shootTimer = Math.max(1.1, 2.8 - this.wave * 0.1) + randRange(0.0, 1.0);
           this.projectiles.push(createProjectile('enemy', firePos, vMul(aimDir, shotSpd), 3.4, 'enemy_plane'));
@@ -1504,25 +2115,48 @@ export class GameSimulation {
       }
 
       if (dist < (e.kind === 'boat' ? 6.5 : 4.5)) {
-        e.alive = false;
-        if (e.kind === 'boat') this.spawnShipDestructionFx(e);
-        else this.spawnExplosionFx(e.pos, 1.6);
-        this.damagePlayer('KOLLISION!');
+        if (st.hasBulletpoint && vDot(p.fwd, vNorm(vSub(e.pos, p.pos))) > 0.25) {
+          e.hp -= st.ramDamage;
+          e.hitFlash = 0.25;
+          if (e.hp <= 0) {
+            this.onEnemyKilled(e);
+            e.alive = false;
+            if (e.kind === 'boat') this.spawnShipDestructionFx(e);
+            else this.spawnExplosionFx(e.pos, 1.8);
+            this.showMsg(`RAMMANGRIFF! ZERSTÖRT!`, 1.0);
+          } else {
+            this.spawnExplosionFx(e.pos, 1.4);
+            this.showMsg(`RAMMANGRIFF! -${Math.round(st.ramDamage)} HP`, 1.0);
+          }
+          if (Math.random() > st.ramSelfReduce) {
+            this.damagePlayer('RAMM-RÜCKSTOSS!');
+          } else {
+            p.invuln = Math.max(p.invuln, 0.45);
+          }
+        } else {
+          e.alive = false;
+          if (e.kind === 'boat') this.spawnShipDestructionFx(e);
+          else this.spawnExplosionFx(e.pos, 1.6);
+          this.damagePlayer('KOLLISION!');
+        }
       }
     }
 
     // -----------------------------------------------------
-    // 7. Projectiles
+    // 7. Projectiles (Enemy projectiles freeze during Time-Stop!)
     // -----------------------------------------------------
     for (const pr of this.projectiles) {
       if (!pr.alive) continue;
-      pr.life -= dt;
+      const prDt = pr.owner === 'player' ? dt : worldDt;
+      if (prDt <= 0) continue;
+
+      pr.life -= prDt;
       if (pr.life <= 0) {
         pr.alive = false;
         continue;
       }
       pr.prevPos = [...pr.pos];
-      pr.pos = vAdd(pr.pos, vMul(pr.vel, dt));
+      pr.pos = vAdd(pr.pos, vMul(pr.vel, prDt));
 
       if (pr.pos[1] <= 0.1) {
         pr.alive = false;
@@ -1536,6 +2170,7 @@ export class GameSimulation {
       }
 
       if (pr.owner === 'player') {
+        const baseDmg = pr.damage || 1.0;
         if (this.boss && this.boss.alive) {
           const b = this.boss;
           const segA = vSub(b.pos, vMul(b.fwd, b.halfLen));
@@ -1543,9 +2178,14 @@ export class GameSimulation {
           const hitR = b.kind === 'zeppelin' ? b.radius + 1.5 : b.halfW + 3.0;
           if (distPointToSegment(pr.pos, segA, segB) < hitR) {
             pr.alive = false;
-            b.hp -= 1;
-            b.hitFlash = 0.08;
-            this.spawnExplosionFx(pr.pos, 0.55);
+            const { dmg, crit } = this.computeWeakspotDamage(b, pr.pos, baseDmg);
+            b.hp -= dmg;
+            b.hitFlash = crit ? 0.18 : 0.08;
+            this.spawnExplosionFx(pr.pos, crit ? 1.15 : 0.55);
+            if (crit) {
+              this.showMsg(`SCHWACHSTELLE! KRIT -${dmg.toFixed(1)}`, 0.7);
+              this.events.emit('crit_hit', { pos: pr.pos });
+            }
             if (b.hp <= 0) this.destroyBoss();
             continue;
           }
@@ -1569,10 +2209,15 @@ export class GameSimulation {
               this.spawnExplosionFx(e.pos, 1.5);
               break;
             }
-            e.hp -= 1;
-            e.hitFlash = 0.1;
+            const { dmg, crit } = this.computeWeakspotDamage(e, pr.pos, baseDmg);
+            e.hp -= dmg;
+            e.hitFlash = crit ? 0.2 : 0.1;
+            if (crit) {
+              this.showMsg(`KRIT-TREFFER!`, 0.55);
+              this.events.emit('crit_hit', { pos: pr.pos });
+            }
             if (e.hp <= 0) {
-              this.addScore(e.points);
+              this.onEnemyKilled(e);
               if (e.kind === 'boat') {
                 e.alive = false;
                 this.spawnShipDestructionFx(e);
@@ -1584,7 +2229,7 @@ export class GameSimulation {
                 this.spawnExplosionFx(e.pos, 1.35);
               }
             } else {
-              this.spawnExplosionFx(pr.pos, 0.45);
+              this.spawnExplosionFx(pr.pos, crit ? 0.9 : 0.45);
               this.events.emit('hit', { pos: pr.pos });
             }
             break;
@@ -1604,14 +2249,15 @@ export class GameSimulation {
     }
 
     // -----------------------------------------------------
-    // 8. Player Homing Missiles
+    // 8. Player Missiles (Homing, Ant-Swarm & Davy Giant Rocket!)
     // -----------------------------------------------------
     for (const m of this.missiles) {
       if (!m.alive) continue;
       m.life -= dt;
       if (m.life <= 0) {
         m.alive = false;
-        this.spawnExplosionFx(m.pos, 1.5);
+        if (m.kind === 'davy') this.applyAreaExplosionDamage(m.pos, m.splashRadius || 28, m.damage || 24);
+        else this.spawnExplosionFx(m.pos, m.kind === 'ant' ? 0.9 : 1.5);
         continue;
       }
 
@@ -1619,26 +2265,30 @@ export class GameSimulation {
       if (target) {
         const tPos = target.kind === 'battleship' ? [target.pos[0], 3.5, target.pos[2]] : target.pos;
         const desired = vNorm(vSub(tPos, m.pos));
-        m.fwd = vNorm(vLerp(m.fwd, desired, Math.min(1.0, 4.2 * dt)));
+        m.fwd = vNorm(vLerp(m.fwd, desired, Math.min(1.0, (m.turnRate || 4.2) * dt)));
       }
 
       m.prevPos = [...m.pos];
       m.pos = vAdd(m.pos, vMul(m.fwd, m.speed * dt));
       m.smokeTimer -= dt;
       if (m.smokeTimer <= 0) {
-        m.smokeTimer = 0.03;
-        this.addParticle(m.pos, [randRange(-1, 1), randRange(-1, 1), randRange(-1, 1)], 'smoke', 0.65);
+        m.smokeTimer = m.kind === 'ant' ? 0.06 : 0.03;
+        this.addParticle(m.pos, [randRange(-1, 1), randRange(-1, 1), randRange(-1, 1)], 'smoke', m.kind === 'ant' ? 0.4 : 0.65);
       }
 
       if (m.pos[1] <= 0.2) {
         m.alive = false;
-        const surf = getSurfaceType(m.pos[0], m.pos[2]);
-        if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
-          this.spawnWaterSplash(m.pos, true, false);
+        if (m.kind === 'davy') {
+          this.applyAreaExplosionDamage(m.pos, m.splashRadius || 28, m.damage || 24);
         } else {
-          this.spawnLandImpact(m.pos, true);
+          const surf = getSurfaceType(m.pos[0], m.pos[2]);
+          if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
+            this.spawnWaterSplash(m.pos, true, false);
+          } else {
+            this.spawnLandImpact(m.pos, true);
+          }
+          this.spawnExplosionFx(m.pos, m.kind === 'ant' ? 1.1 : 2.0);
         }
-        this.spawnExplosionFx(m.pos, 2.0);
         continue;
       }
 
@@ -1649,11 +2299,17 @@ export class GameSimulation {
         const hitR = zb.kind === 'zeppelin' ? zb.radius + 3.0 : zb.halfW + 4.5;
         if (distPointToSegment(m.pos, segA, segB) < hitR) {
           m.alive = false;
-          zb.hp -= BOSSES.MISSILE_DAMAGE;
-          zb.hitFlash = 0.28;
-          this.spawnExplosionFx(m.pos, 2.8, 0.95);
-          this.showMsg(`RAKETENTREFFER AUF BOSS! (-${BOSSES.MISSILE_DAMAGE} HP)`, 1.4);
-          if (zb.hp <= 0) this.destroyBoss();
+          if (m.kind === 'davy') {
+            this.applyAreaExplosionDamage(m.pos, m.splashRadius || 28, m.damage || 24);
+            this.showMsg(`DAVY-EINSCHLAG! (-${Math.round(m.damage)} HP)`, 1.5);
+          } else {
+            const dmg = m.damage || BOSSES.MISSILE_DAMAGE;
+            zb.hp -= dmg;
+            zb.hitFlash = 0.28;
+            this.spawnExplosionFx(m.pos, m.kind === 'ant' ? 1.5 : 2.8, 0.85);
+            this.showMsg(`RAKETENTREFFER AUF BOSS! (-${Math.round(dmg)} HP)`, 1.2);
+            if (zb.hp <= 0) this.destroyBoss();
+          }
           continue;
         }
       }
@@ -1670,59 +2326,72 @@ export class GameSimulation {
         }
         if (hit) {
           m.alive = false;
-          if (!e.crashing) this.addScore(e.points);
-          e.alive = false;
-          if (e.kind === 'boat') this.spawnShipDestructionFx(e);
-          else this.spawnExplosionFx(e.pos, 1.9);
+          if (m.kind === 'davy') {
+            this.applyAreaExplosionDamage(m.pos, m.splashRadius || 28, m.damage || 24);
+          } else {
+            const dmg = m.damage || 10.0;
+            e.hp -= dmg;
+            e.hitFlash = 0.2;
+            if (e.hp <= 0) {
+              if (!e.crashing) this.onEnemyKilled(e);
+              e.alive = false;
+              if (e.kind === 'boat') this.spawnShipDestructionFx(e);
+              else this.spawnExplosionFx(e.pos, m.kind === 'ant' ? 1.3 : 1.9);
+            } else {
+              this.spawnExplosionFx(m.pos, 1.0);
+            }
+          }
           break;
         }
       }
     }
 
     // -----------------------------------------------------
-    // 9. Enemy SAM Missiles
+    // 9. Enemy SAM Missiles (frozen during Time-Stop!)
     // -----------------------------------------------------
-    for (const sam of this.enemySams) {
-      if (!sam.alive) continue;
-      sam.life -= dt;
-      if (sam.life <= 0) {
-        sam.alive = false;
-        this.spawnExplosionFx(sam.pos, 1.0);
-        continue;
-      }
-
-      if (sam.distracted) {
-        sam.distractTimer -= dt;
-        if (sam.flarePos) {
-          const desired = vNorm(vSub(sam.flarePos, sam.pos));
-          sam.fwd = vNorm(vLerp(sam.fwd, desired, Math.min(1.0, 5.0 * dt)));
-        }
-        if (sam.distractTimer <= 0) {
+    if (worldDt > 0) {
+      for (const sam of this.enemySams) {
+        if (!sam.alive) continue;
+        sam.life -= worldDt;
+        if (sam.life <= 0) {
           sam.alive = false;
-          this.spawnExplosionFx(sam.pos, 1.2);
+          this.spawnExplosionFx(sam.pos, 1.0);
           continue;
         }
-      } else {
-        const desired = vNorm(vSub(p.pos, sam.pos));
-        sam.fwd = vNorm(vLerp(sam.fwd, desired, Math.min(1.0, 2.3 * dt)));
-      }
 
-      sam.pos = vAdd(sam.pos, vMul(sam.fwd, sam.speed * dt));
-      sam.smokeTimer -= dt;
-      if (sam.smokeTimer <= 0) {
-        sam.smokeTimer = 0.04;
-        this.addParticle(sam.pos, [0.0, 1.0, 0.0], 'smoke', 0.7);
-      }
-
-      if (!sam.distracted && vLen(vSub(sam.pos, p.pos)) < 3.6) {
-        sam.alive = false;
-        if (p.dodgeInvuln > 0) {
-          this.spawnExplosionFx(sam.pos, 1.2);
-          this.showMsg('SAM AUSGEWICHEN!', 0.9);
-          this.events.emit('dodge', { sam: true });
+        if (sam.distracted || st.hasStealth) {
+          sam.distractTimer -= worldDt;
+          if (sam.flarePos) {
+            const desired = vNorm(vSub(sam.flarePos, sam.pos));
+            sam.fwd = vNorm(vLerp(sam.fwd, desired, Math.min(1.0, 5.0 * worldDt)));
+          }
+          if (sam.distractTimer <= 0) {
+            sam.alive = false;
+            this.spawnExplosionFx(sam.pos, 1.2);
+            continue;
+          }
         } else {
-          this.spawnExplosionFx(p.pos, 1.5);
-          this.damagePlayer('SAM-RAKETENTREFFER!');
+          const desired = vNorm(vSub(p.pos, sam.pos));
+          sam.fwd = vNorm(vLerp(sam.fwd, desired, Math.min(1.0, 2.3 * worldDt)));
+        }
+
+        sam.pos = vAdd(sam.pos, vMul(sam.fwd, sam.speed * worldDt));
+        sam.smokeTimer -= worldDt;
+        if (sam.smokeTimer <= 0) {
+          sam.smokeTimer = 0.04;
+          this.addParticle(sam.pos, [0.0, 1.0, 0.0], 'smoke', 0.7);
+        }
+
+        if (!sam.distracted && vLen(vSub(sam.pos, p.pos)) < 3.6) {
+          sam.alive = false;
+          if (p.dodgeInvuln > 0) {
+            this.spawnExplosionFx(sam.pos, 1.2);
+            this.showMsg('SAM AUSGEWICHEN!', 0.9);
+            this.events.emit('dodge', { sam: true });
+          } else {
+            this.spawnExplosionFx(p.pos, 1.5);
+            this.damagePlayer('SAM-RAKETENTREFFER!');
+          }
         }
       }
     }
@@ -1807,9 +2476,16 @@ export class GameSimulation {
 
   destroyBoss() {
     const b = this.boss;
+    const st = this.roguelite.stats;
     b.alive = false;
     const gained = this.addScore(b.points);
-    this.plane.hp = Math.min(this.plane.maxHp, this.plane.hp + BOSSES.HEAL_ON_KILL);
+    this.spawnXpDrop(b.pos, b.kind, b.level || 1);
+    if (!st.noNormalHeal) {
+      this.plane.hp = Math.min(this.plane.maxHp, this.plane.hp + BOSSES.HEAL_ON_KILL);
+    }
+    if (st.hasCollectorTank && st.hpPerKill > 0) {
+      this.plane.hp = Math.min(this.plane.maxHp, this.plane.hp + st.hpPerKill * 2.5);
+    }
     this.hitShake = 0.9;
 
     if (b.kind === 'battleship') {
@@ -1819,14 +2495,14 @@ export class GameSimulation {
         const epos = vAdd(b.pos, vMul(b.fwd, u));
         this.spawnExplosionFx([epos[0], 4.0, epos[2]], 2.8, 1.2);
       }
-      this.showMsg(`ATOMARE DETONATION! „TITAN“ VERSENKT! +${gained} (+2 HP)`, 3.8);
+      this.showMsg(`ATOMARE DETONATION! „TITAN“ VERSENKT! +${gained}`, 3.8);
       this.events.emit('mushroom_cloud', { pos: b.pos });
     } else {
       for (let u = -22; u <= 22; u += 7) {
         const epos = vAdd(b.pos, vMul(b.fwd, u));
         this.spawnExplosionFx([epos[0], epos[1] + randRange(0.0, 5.0), epos[2]], 2.5, 1.1);
       }
-      this.showMsg(`ZEPPELIN ZERSTÖRT! +${gained} (+2 HP)`, 3.2);
+      this.showMsg(`ZEPPELIN ZERSTÖRT! +${gained}`, 3.2);
     }
     this.events.emit('boss_destroy', { kind: b.kind, gained });
     this.boss = null;
@@ -1834,8 +2510,33 @@ export class GameSimulation {
 
   damagePlayer(reason = 'TREFFER!', fatal = false) {
     const p = this.plane;
+    const st = this.roguelite.stats;
     if (!fatal && (p.invuln > 0 || p.dodgeInvuln > 0)) return;
-    p.hp = fatal ? 0 : p.hp - 1;
+
+    // Energy-Shield absorbs non-fatal damage first until shattered!
+    if (!fatal && st.hasEnergyShield && p.shieldHp > 0) {
+      p.shieldHp = Math.max(0, p.shieldHp - 1);
+      p.shieldRegenDelay = 3.2;
+      p.invuln = 0.65;
+      this.hitShake = 0.35;
+      this.showMsg(p.shieldHp > 0 ? `SCHILD ABGEFANGEN (${p.shieldHp.toFixed(0)} Ex-HP)` : 'ENERGIESCHILD ZERBROCHEN!', 1.0);
+      this.events.emit('shield_hit', { broken: p.shieldHp <= 0 });
+      return;
+    }
+
+    const nextHp = fatal ? 0 : p.hp - 1;
+    // Heavy-Cockpit: survive lethal hits while charges remain!
+    if (nextHp <= 0 && st.hasHeavyCockpit && p.heavyCharges > 0) {
+      p.heavyCharges -= 1;
+      p.hp = 1;
+      p.invuln = 2.4;
+      this.hitShake = 0.9;
+      this.showMsg(`HEAVY-COCKPIT! TÖDLICHER TREFFER ÜBERLEBT (${p.heavyCharges}× ÜBRIG)`, 1.8);
+      this.events.emit('shield_hit', { broken: false, heavySave: true });
+      return;
+    }
+
+    p.hp = nextHp;
     p.invuln = PLAYER.INVULN_TIME;
     this.combo = 1;
     this.hitShake = fatal ? 1.0 : 0.6;
@@ -1862,9 +2563,13 @@ export class GameSimulation {
       boss: this.boss,
       projectiles: this.projectiles,
       missiles: this.missiles,
+      bombs: this.bombs,
+      xpOrbs: this.xpOrbs,
+      wormholes: this.wormholes,
       enemySams: this.enemySams,
       flares: this.flares,
       waterPlumes: this.waterPlumes,
+      loadout: this.roguelite.loadout,
     };
   }
 }

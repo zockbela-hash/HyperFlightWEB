@@ -2192,3 +2192,468 @@ body.perf-mode .cm-dot {
   align-items: center;
   gap: 6px;
 }
+
+/* =========================================================================
+ * HyperFlightWEB v2.0.0 — Roguelite HUD, Level-Up Cards, Blueprint Workshop
+ * & VS Modular Loadout Styles (Fighter Jet Cockpit × Asphalt 8 aesthetic)
+ * ========================================================================= */
+
+.time-freeze-fx {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  background: radial-gradient(circle at 50% 50%, rgba(16, 185, 129, 0.04) 40%, rgba(16, 185, 129, 0.28) 100%);
+  box-shadow: inset 0 0 80px rgba(34, 197, 94, 0.45);
+}
+
+.shield-bar-mini {
+  margin-top: 3px;
+  height: 4px;
+  width: 100%;
+  min-width: 64px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  overflow: hidden;
+}
+.shield-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  transition: width 120ms linear;
+}
+
+.hud-xp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 3px 10px;
+  background: rgba(7, 15, 26, 0.9);
+  border-top: 1px solid rgba(56, 189, 248, 0.28);
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+}
+.hud-xp-lvl {
+  color: #38bdf8;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.hud-xp-track {
+  flex: 1;
+  height: 7px;
+  background: #0d1b2c;
+  border: 1px solid #26415e;
+  overflow: hidden;
+}
+.hud-xp-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #22c55e, #38bdf8);
+  transition: width 160ms ease-out;
+}
+.hud-xp-text {
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+.hud-xp-saved {
+  color: #fbbf24;
+  font-weight: 700;
+  padding: 1px 6px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+}
+
+/* Level-Up Modal */
+.levelup-panel {
+  width: min(940px, 95vw);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+.lu-subtitle {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+  color: #93c5fd;
+  margin: 4px 0 14px;
+  letter-spacing: 0.04em;
+}
+.lu-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.lu-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  padding: 12px;
+  background: linear-gradient(180deg, #132236 0%, #0b1422 100%);
+  border: 2px solid #2c4a6e;
+  color: #e2e8f0;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+.lu-card:hover,
+.lu-card.gp-focus {
+  transform: translateY(-3px);
+  border-color: #38bdf8;
+  box-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
+}
+.lu-card.lu-set-red { border-color: #ef4444; }
+.lu-card.lu-set-blue { border-color: #38bdf8; }
+.lu-card.lu-set-green { border-color: #22c55e; }
+.lu-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10px;
+  color: #93c5fd;
+  margin-bottom: 8px;
+}
+.lu-key-hint {
+  padding: 1px 6px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+}
+.lu-icon-wrap {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 156px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #08101c;
+  border: 1px solid #1e3550;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.lu-icon {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.lu-name {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-bottom: 5px;
+}
+.lu-desc {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #cbd5e1;
+  flex: 1;
+  margin-bottom: 10px;
+}
+.lu-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lu-stat-pill {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10px;
+  padding: 3px 7px;
+  border-left: 3px solid #64748b;
+  background: rgba(15, 23, 42, 0.85);
+}
+.lu-stat-pill.red { border-left-color: #ef4444; color: #fca5a5; }
+.lu-stat-pill.blue { border-left-color: #38bdf8; color: #bae6fd; }
+.lu-stat-pill.green { border-left-color: #22c55e; color: #bbf7d0; }
+.lu-stat-pill.neutral { border-left-color: #fbbf24; color: #fde68a; }
+
+/* Blueprint Workshop Modal (Page 2 Schematic) */
+.workshop-panel {
+  width: min(1240px, 97vw);
+  max-height: 94vh;
+  display: flex;
+  flex-direction: column;
+}
+.ws-sets-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ws-set-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px 4px 8px;
+  background: #0c1726;
+  border: 1px solid #334155;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+.ws-set-chip img {
+  width: 22px;
+  height: 22px;
+  object-fit: cover;
+  border: 1px solid rgba(255,255,255,0.2);
+  flex-shrink: 0;
+}
+.ws-set-chip.red { border-color: rgba(239, 68, 68, 0.7); color: #fca5a5; }
+.ws-set-chip.blue { border-color: rgba(56, 189, 248, 0.7); color: #bae6fd; }
+.ws-set-chip.green { border-color: rgba(34, 197, 94, 0.7); color: #bbf7d0; }
+
+.ws-mfd-scroll {
+  overflow-y: auto;
+  max-height: calc(94vh - 122px);
+}
+.ws-grid-wrap {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) 210px minmax(210px, 1fr) minmax(205px, 0.92fr);
+  gap: 10px;
+  align-items: start;
+  padding: 12px;
+}
+.ws-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ws-slot-card {
+  background: rgba(11, 20, 34, 0.92);
+  border: 1px solid #263f5d;
+  padding: 7px 8px;
+}
+.ws-slot-card.equipped {
+  border-color: #38bdf8;
+}
+.ws-slot-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.ws-slot-icon-box {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  background: #07101c;
+  border: 1px solid #26415e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.ws-slot-icon-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ws-empty-icon {
+  color: #475569;
+  font-family: 'Share Tech Mono', monospace;
+}
+.ws-slot-label {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 9px;
+  color: #ef4444;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.ws-slot-partname {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+.ws-slot-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ws-no-stats {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 10px;
+  color: #64748b;
+  padding: 2px 0;
+}
+.ws-stat-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: 5px 7px;
+  background: #102033;
+  border: 1px solid #334155;
+  border-left-width: 3px;
+  color: #e2e8f0;
+  cursor: pointer;
+  font-family: 'Share Tech Mono', monospace;
+}
+.ws-stat-btn.red { border-left-color: #ef4444; }
+.ws-stat-btn.blue { border-left-color: #38bdf8; }
+.ws-stat-btn.green { border-left-color: #22c55e; }
+.ws-stat-btn:not(.disabled):hover,
+.ws-stat-btn:not(.disabled).gp-focus {
+  background: #17304d;
+  border-color: #38bdf8;
+}
+.ws-stat-btn.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ws-stat-name {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #cbd5e1;
+  gap: 4px;
+}
+.ws-lvl-tag {
+  color: #fbbf24;
+  white-space: nowrap;
+}
+.ws-stat-delta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.ws-before { color: #e2e8f0; }
+.ws-arrow { color: #94a3b8; }
+.ws-after { color: #4ade80; }
+
+/* Central Jet Blueprint */
+.ws-blueprint-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: radial-gradient(circle at 50% 45%, rgba(20, 48, 82, 0.65), rgba(7, 14, 24, 0.92));
+  border: 1px solid #274464;
+  padding: 8px 6px;
+}
+.ws-bp-title,
+.ws-base-title {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+  margin-bottom: 6px;
+  text-align: center;
+}
+.ws-bp-stage {
+  position: relative;
+  width: 196px;
+  height: 306px;
+}
+.ws-bp-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.ws-bp-pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.ws-bp-dot {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  background: #334155;
+  border: 1px solid #94a3b8;
+}
+.ws-bp-dot.installed {
+  background: #22c55e;
+  border-color: #dcfce7;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
+}
+.ws-bp-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 9px;
+}
+.ws-bp-legend .red { color: #fca5a5; }
+.ws-bp-legend .blue { color: #7dd3fc; }
+.ws-bp-legend .green { color: #86efac; }
+
+.ws-base-panel {
+  background: rgba(10, 22, 28, 0.92);
+  border: 1px solid rgba(34, 197, 94, 0.5);
+  padding: 8px;
+}
+.ws-base-title { color: #4ade80; }
+
+/* VS Lobby Modular Loadout Grid */
+.vs-loadout-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+.vs-loadout-item {
+  background: rgba(10, 19, 32, 0.85);
+  border: 1px solid #223852;
+  padding: 4px 8px;
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 11px;
+}
+.vs-loadout-item label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.vs-lo-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #93c5fd;
+  white-space: nowrap;
+}
+.vs-lo-icon {
+  width: 24px;
+  height: 24px;
+  object-fit: cover;
+  border: 1px solid #33557a;
+  background: #07101c;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #475569;
+  font-size: 11px;
+}
+.vs-loadout-item select {
+  max-width: 185px;
+  min-width: 130px;
+  padding: 4px 6px;
+  font-size: 11px;
+  background: #0d1b2c;
+  color: #f8fafc;
+  border: 1px solid #33557a;
+  font-family: 'Share Tech Mono', monospace;
+}
+
+@media (max-width: 960px) {
+  .ws-grid-wrap {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ws-blueprint-center {
+    grid-column: span 2;
+  }
+  .lu-cards-grid {
+    grid-template-columns: 1fr;
+  }
+  .vs-loadout-grid {
+    grid-template-columns: 1fr;
+  }
+}

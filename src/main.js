@@ -1,4 +1,5 @@
-// HyperFlightWEB v1.1.3 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
+// HyperFlightWEB v2.0.0 — Bootstrap wiring Roguelite Single-Player Simulation, Modular 3D Jet,
+// Level-Up Selection & Blueprint Workshop UIs, Integrated VS Multiplayer with Custom Loadouts,
 // Procedural Web Audio Engine, Carrier Launch Intro, Real Pause Screen, Fullscreen,
 // Renderer, InputManager, Cockpit HUD, Settings Modal, Gamepad Navigation, and PWA registration.
 
@@ -12,8 +13,10 @@ import { GameRenderer } from './render/renderer.js';
 import { GameSimulation } from './sim/simulation.js';
 import { GameHUD } from './ui/hud.js';
 import { GamepadMenuNavigator } from './ui/gamepadNav.js';
+import { LevelUpUI } from './ui/levelUpUI.js';
 import { ControlSettingsUI } from './ui/settingsUI.js';
 import { VSUI } from './ui/vsUI.js';
+import { WorkshopUI } from './ui/workshopUI.js';
 
 const HIGH_SCORE_KEY = 'hyperflightweb_highscore';
 
@@ -55,7 +58,7 @@ document.addEventListener('click', (e) => {
   if (btn.classList.contains('st-tab')) sound.uiTab();
   else if (btn.id === 'btn-launch' || btn.id === 'btn-restart') sound.uiConfirmLaunch();
   else if (btn.id === 'btn-pause-resume') sound.uiClick();
-  else if (btn.id === 'btn-settings-close' || btn.id === 'vs-btn-close') sound.uiBack();
+  else if (btn.id === 'btn-settings-close' || btn.id === 'vs-btn-close' || btn.id === 'btn-workshop-close') sound.uiBack();
   else sound.uiClick();
 }, true);
 
@@ -85,20 +88,25 @@ window.addEventListener('keydown', (e) => {
 
 let appState = 'start'; // 'start' | 'intro' | 'playing' | 'paused' | 'vs' | 'gameover'
 let pausedFrom = 'playing'; // 'playing' | 'vs'
+let workshopOrigin = 'pause'; // 'pause' | 'vs'
 let vsInputAcc = 0;
 
 const pauseScreen = document.getElementById('pause-screen');
 const introHud = document.getElementById('carrier-intro-hud');
 const introStatus = document.getElementById('carrier-status-text');
+const timeFreezeFx = document.getElementById('time-freeze-fx');
 
 function enterActiveSinglePlayer() {
   sim.reset();
   renderer.clearDynamicEntities();
+  levelUpUI.close();
+  workshopUI.close();
   appState = 'playing';
   input.clearAll();
   input.active = true;
   pauseScreen.classList.add('hidden');
   introHud.classList.add('hidden');
+  timeFreezeFx?.classList.add('hidden');
   hud.showScreen('playing', sim);
   renderer.render(sim);
   hud.update(sim, renderer);
@@ -107,6 +115,8 @@ function enterActiveSinglePlayer() {
 function startFlight() {
   vsClient.disconnect();
   pauseScreen.classList.add('hidden');
+  levelUpUI.close();
+  workshopUI.close();
   sim.reset();
   renderer.clearDynamicEntities();
 
@@ -135,6 +145,7 @@ function startFlight() {
 
 function openPause() {
   if (appState !== 'playing' && appState !== 'vs') return;
+  if (levelUpUI.isOpen) return;
   pausedFrom = appState;
   appState = 'paused';
   input.clearAll();
@@ -143,12 +154,14 @@ function openPause() {
   pauseScreen.classList.remove('hidden');
   document.getElementById('pause-subtitle').textContent =
     pausedFrom === 'vs' ? 'VS-MATCH LÄUFT WEITER' : 'EINSATZ ANGEHALTEN — KEIN RESET';
+  document.getElementById('btn-pause-workshop')?.classList.toggle('hidden', pausedFrom === 'vs');
   document.getElementById('btn-pause-restart').classList.toggle('hidden', pausedFrom === 'vs');
   document.getElementById('btn-pause-lobby')?.classList.toggle('hidden', pausedFrom !== 'vs');
 }
 
 function resumeFromPause() {
   if (appState !== 'paused') return;
+  workshopUI.close();
   pauseScreen.classList.add('hidden');
   appState = pausedFrom;
   input.clearAll();
@@ -157,8 +170,11 @@ function resumeFromPause() {
 }
 
 function startVSMatch() {
+  workshopUI.close();
+  levelUpUI.close();
   appState = 'vs';
   pauseScreen.classList.add('hidden');
+  timeFreezeFx?.classList.add('hidden');
   input.clearAll();
   input.active = true;
   hud.showScreen('playing', sim);
@@ -167,8 +183,11 @@ function startVSMatch() {
 
 function returnToMenu() {
   carrierIntro.skip();
+  levelUpUI.close();
+  workshopUI.close();
   introHud.classList.add('hidden');
   pauseScreen.classList.add('hidden');
+  timeFreezeFx?.classList.add('hidden');
   if (appState === 'vs' || pausedFrom === 'vs') {
     vsClient.disconnect();
     document.getElementById('vs-hud')?.classList.add('hidden');
@@ -204,6 +223,50 @@ const hud = new GameHUD(input, {
   onScreenshot: downloadScreenshot,
 });
 
+const levelUpUI = new LevelUpUI({
+  onPick: (idx) => {
+    const res = sim.roguelite.chooseCard(idx);
+    if (!res) return;
+    sim.syncRogueliteToPlane({ onLevelUp: res.bigTankHeal });
+    sound.playWorkshopUpgrade();
+    if (res.stillOpen) {
+      levelUpUI.render(sim.roguelite);
+    } else {
+      levelUpUI.close();
+      input.clearAll();
+      input.active = appState === 'playing';
+      hud.update(sim, renderer);
+    }
+  },
+  onSkip: () => {
+    sim.roguelite.skipLevelUp();
+    sound.uiBack();
+    levelUpUI.close();
+    input.clearAll();
+    input.active = appState === 'playing';
+    hud.update(sim, renderer);
+  },
+});
+
+const workshopUI = new WorkshopUI({
+  onUpgrade: () => {
+    sound.playWorkshopUpgrade();
+    if (workshopOrigin === 'vs') {
+      vsUI.saveAndSyncLoadout();
+    } else {
+      sim.syncRogueliteToPlane();
+      hud.update(sim, renderer);
+    }
+  },
+  onClose: () => {
+    if (workshopOrigin === 'vs') {
+      vsUI.saveAndSyncLoadout();
+    } else {
+      sim.syncRogueliteToPlane();
+    }
+  },
+});
+
 const applyPerformanceMode = () => {
   const on = Boolean(input.settings.performanceMode);
   renderer.setPerformanceMode(on);
@@ -228,12 +291,18 @@ applyPerformanceMode();
 const vsUI = new VSUI(vsClient, {
   onMatchStart: startVSMatch,
   onLeaveVS: returnToMenu,
+  onOpenWorkshop: (rogueState, opts) => {
+    workshopOrigin = 'vs';
+    workshopUI.open(rogueState, opts);
+  },
 });
 
 const gamepadNav = new GamepadMenuNavigator(input, {
   sound,
   onBack: (containerId) => {
-    if (containerId === 'settings-modal') settingsUI.close();
+    if (containerId === 'workshop-modal') workshopUI.close();
+    else if (containerId === 'levelup-modal') return; // Prevent accidental level-up skip on B press
+    else if (containerId === 'settings-modal') settingsUI.close();
     else if (containerId === 'layout-edit-bar') settingsUI.exitLayoutEdit();
     else if (containerId === 'pause-screen') resumeFromPause();
     else if (containerId === 'carrier-intro-hud') carrierIntro.skip();
@@ -264,6 +333,11 @@ document.getElementById('btn-settings-fullscreen')?.addEventListener('click', to
 document.getElementById('btn-pause-fullscreen')?.addEventListener('click', toggleFullscreen);
 
 document.getElementById('btn-pause-resume')?.addEventListener('click', resumeFromPause);
+document.getElementById('btn-pause-workshop')?.addEventListener('click', () => {
+  if (pausedFrom === 'vs') return;
+  workshopOrigin = 'pause';
+  workshopUI.open(sim.roguelite, { unlimited: false, maxCap: 0 });
+});
 document.getElementById('btn-pause-settings')?.addEventListener('click', openSettingsForCurrentMode);
 document.getElementById('btn-pause-lobby')?.addEventListener('click', () => {
   pauseScreen.classList.add('hidden');
@@ -300,17 +374,25 @@ if (autoJoinCode) {
   vsUI.openModal(autoJoinCode, { autoConnect: location.protocol === 'http:' });
 }
 
-// Connect procedural Web Audio Engine + highscore persistence to simulation events
+// Connect procedural Web Audio Engine + highscore persistence + Level-Up modal to simulation events
 sim.events.subscribe((evt) => {
   if (evt.type === 'new_highscore') saveHighScore(evt.payload.highScore);
+  if (evt.type === 'level_up' && appState === 'playing') {
+    input.clearAll();
+    input.active = false;
+    levelUpUI.open(sim.roguelite);
+  }
   sound.handleSimEvent(evt, sim.plane?.pos || null);
 });
 
 input.onQuickKey = (action) => {
   if (action === 'close_settings') {
-    settingsUI.close();
+    if (workshopUI.isOpen) workshopUI.close();
+    else settingsUI.close();
   } else if (action === 'esc') {
-    if (appState === 'intro') carrierIntro.skip();
+    if (workshopUI.isOpen) workshopUI.close();
+    else if (levelUpUI.isOpen) return;
+    else if (appState === 'intro') carrierIntro.skip();
     else if (appState === 'paused' && !settingsUI.isOpen) resumeFromPause();
     else if (appState === 'playing' || appState === 'vs') openPause();
   } else if (action === 'start') {
@@ -321,11 +403,13 @@ input.onQuickKey = (action) => {
   }
 };
 
-// Also allow Escape/Enter/Space to pause/resume cleanly even when input.active is false (paused/intro)
+// Also allow Escape/Enter/Space to pause/resume cleanly even when input.active is false (paused/intro/workshop)
 window.addEventListener('keydown', (e) => {
   if (settingsUI.isOpen || settingsUI.editingLayout) return;
   if (e.code === 'Escape' && !e.repeat && !e.defaultPrevented) {
-    if (appState === 'paused') resumeFromPause();
+    if (workshopUI.isOpen) workshopUI.close();
+    else if (levelUpUI.isOpen) return;
+    else if (appState === 'paused') resumeFromPause();
     else if (appState === 'intro') carrierIntro.skip();
   } else if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat && appState === 'intro') {
     e.preventDefault();
@@ -417,7 +501,7 @@ function loopInner(now) {
   }
 
   if (appState === 'vs') {
-    if (!settingsUI.isOpen && !settingsUI.editingLayout) {
+    if (!settingsUI.isOpen && !settingsUI.editingLayout && !workshopUI.isOpen) {
       vsInputAcc += dt;
       if (vsInputAcc >= 1 / 55) {
         vsInputAcc = 0;
@@ -452,6 +536,9 @@ function loopInner(now) {
         hud.update({
           ...sim,
           isVS: true,
+          roguelite: null,
+          radarRange: viewMe.radarRange || 220,
+          timeFrozenByOther: Boolean(state.timeFrozenBy && state.timeFrozenBy !== vsClient.playerId),
           timeElapsed: state.t,
           score: viewMe.score,
           combo: 1,
@@ -460,7 +547,7 @@ function loopInner(now) {
           camFwd: viewMe.camFwd || sim.camFwd,
           camUp: viewMe.camUp || sim.camUp,
           camRight: viewMe.camRight || sim.camRight,
-          plane: { ...viewMe, maxMissiles: 2 },
+          plane: { ...viewMe, maxMissiles: viewMe.maxMissiles ?? 0 },
           boss: null,
           enemies: state.enemies || [],
           enemySams: state.enemySams || [],
@@ -484,7 +571,7 @@ function loopInner(now) {
   }
 
   if (appState === 'playing') {
-    if (settingsUI.isOpen || settingsUI.editingLayout) {
+    if (settingsUI.isOpen || settingsUI.editingLayout || levelUpUI.isOpen || workshopUI.isOpen) {
       sound.updateFlightLoop({ active: false });
       renderer.render(sim);
       return;
@@ -514,6 +601,8 @@ function loopInner(now) {
     if (sim.gameOver) {
       appState = 'gameover';
       input.active = false;
+      levelUpUI.close();
+      workshopUI.close();
       sound.updateFlightLoop({ active: false });
       saveHighScore(sim.highScore);
       hud.showScreen('gameover', sim);

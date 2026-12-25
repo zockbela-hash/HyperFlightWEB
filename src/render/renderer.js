@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { CAMERA, SUN_DIR } from '../core/constants.js';
+import { enemyHasVisibleWeakspot } from '../core/rogueliteCatalog.js';
 import { LowPolyIslands } from './islands.js';
 import { applySimBasis, simToThreeVec3 } from './lowpoly.js';
 import {
@@ -13,6 +14,7 @@ import {
   createSAMModel,
   createZeppelinBossModel,
 } from './models.js';
+import { createModularJetModel, getLoadoutSignature } from './modularJet.js';
 import { LowPolyOcean } from './ocean.js';
 import { LowPolyFX } from './particles.js';
 import { LowPolySky } from './sky.js';
@@ -61,8 +63,8 @@ export class GameRenderer {
     this.fx = new LowPolyFX();
     this.scene.add(this.fx.group);
 
-    // Player jet
-    this.playerMesh = createJetModel('player');
+    // Modular Low-Poly Player Jet (rebuilt dynamically when modules are installed!)
+    this.playerMesh = createModularJetModel({});
     this.scene.add(this.playerMesh);
 
     // Entity mesh maps
@@ -72,10 +74,13 @@ export class GameRenderer {
     this.bossId = null;
     this.projMeshes = new Map();
     this.missileMeshes = new Map();
+    this.bombMeshes = new Map();
+    this.xpOrbMeshes = new Map();
+    this.wormholeMeshes = new Map();
     this.samMeshes = new Map();
     this.flareMeshes = new Map();
 
-    // Shared projectile geometries & materials (5 distinct silhouettes!)
+    // Shared projectile & Roguelite geometries/materials
     this.bulletGeo = new THREE.ConeGeometry(0.14, 1.85, 6);
     this.bulletGeo.rotateX(Math.PI / 2);
     this.bulletMat = new THREE.MeshBasicMaterial({ color: 0xffe066, fog: false });
@@ -96,6 +101,16 @@ export class GameRenderer {
 
     this.flareGeo = new THREE.OctahedronGeometry(0.52, 0);
     this.flareMat = new THREE.MeshBasicMaterial({ color: 0xfff3a1 });
+
+    this.bombGeo = new THREE.CylinderGeometry(0.28, 0.36, 1.35, 6);
+    this.bombMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, flatShading: true, metalness: 0.45, roughness: 0.4, emissive: 0xef4444, emissiveIntensity: 0.25 });
+
+    this.xpOrbGeo = new THREE.OctahedronGeometry(1.0, 0);
+    this.xpMatSmall = new THREE.MeshBasicMaterial({ color: 0x4ade80, fog: false });
+    this.xpMatMed = new THREE.MeshBasicMaterial({ color: 0x38bdf8, fog: false });
+    this.xpMatBig = new THREE.MeshBasicMaterial({ color: 0xfacc15, fog: false });
+
+    this.weakspotMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, fog: false });
 
     this._tmpVec = new THREE.Vector3();
     this._tmpVec2 = new THREE.Vector3();
@@ -181,6 +196,14 @@ export class GameRenderer {
     }
   }
 
+  ensurePlayerJetMesh(loadout = {}, teamColor = null) {
+    const sig = getLoadoutSignature(loadout, teamColor);
+    if (this.playerMesh?.userData?.loadoutKey === sig) return;
+    if (this.playerMesh) this.scene.remove(this.playerMesh);
+    this.playerMesh = createModularJetModel(loadout, { teamColor });
+    this.scene.add(this.playerMesh);
+  }
+
   updateAfterburners(jetMesh, speed, isBoost, time) {
     const { afterburners, machDisks } = jetMesh.userData || {};
     if (!afterburners) return;
@@ -188,9 +211,13 @@ export class GameRenderer {
     const lenScale = isBoost ? 2.15 * flicker : (0.55 + Math.max(0, speed - 18) / 80.0) * flicker;
 
     for (const ab of afterburners) {
-      ab.outer.scale.set(isBoost ? 1.25 : 0.92, isBoost ? 1.25 : 0.92, lenScale);
-      ab.outerMat.color.setHex(isBoost ? 0x38bdf8 : 0xff7a18);
-      ab.innerMat.color.setHex(isBoost ? 0xffffff : 0xfff08a);
+      if (ab && ab.outer && ab.outerMat && ab.innerMat) {
+        ab.outer.scale.set(isBoost ? 1.25 : 0.92, isBoost ? 1.25 : 0.92, lenScale);
+        ab.outerMat.color.setHex(isBoost ? 0x38bdf8 : 0xff7a18);
+        ab.innerMat.color.setHex(isBoost ? 0xffffff : 0xfff08a);
+      } else if (ab && ab.scale) {
+        ab.scale.set(isBoost ? 1.28 : 0.88, isBoost ? 1.28 : 0.88, lenScale);
+      }
     }
     if (machDisks) {
       for (let i = 0; i < machDisks.length; i++) {
@@ -200,14 +227,113 @@ export class GameRenderer {
     }
   }
 
+  updateModularJetFX(jetMesh, plane, time) {
+    const ud = jetMesh?.userData;
+    if (!ud) return;
+    // Radar-Cone rotating dish
+    if (ud.radarDish) {
+      ud.radarDish.rotation.z = time * 3.8;
+    }
+    // Davy-Cone nose missile hides while reloading
+    if (ud.davyNoseMissile) {
+      ud.davyNoseMissile.visible = (plane.davyCd || 0) <= 0.4;
+    }
+    // Vektoring-thruster articulated gimbal nozzles swivel with turn input!
+    if (ud.vectoringNozzles && ud.vectoringNozzles.length > 0) {
+      const tx = Math.max(-1, Math.min(1, plane.turnInputX || 0));
+      const ty = Math.max(-1, Math.min(1, plane.turnInputY || 0));
+      for (const noz of ud.vectoringNozzles) {
+        noz.rotation.y = -tx * 0.36;
+        noz.rotation.x = ty * 0.36;
+      }
+    }
+    // Energy-Shield animated blue -> amber -> red hull shimmer based on shield HP ratio!
+    if (ud.energyShield) {
+      const maxS = plane.shieldMaxHp || 0;
+      const curS = plane.shieldHp || 0;
+      const active = maxS > 0 && curS > 0.05;
+      ud.energyShield.shell.visible = active;
+      if (active) {
+        const ratio = Math.max(0, Math.min(1, curS / maxS));
+        const col = ratio > 0.55 ? 0x38bdf8 : ratio > 0.28 ? 0xf59e0b : 0xef4444;
+        ud.energyShield.mat.color.setHex(col);
+        ud.energyShield.coreMat.color.setHex(col);
+        ud.energyShield.mat.opacity = 0.16 + Math.sin(time * 9.0) * 0.07 + (1 - ratio) * 0.08;
+        ud.energyShield.shell.rotation.z = Math.sin(time * 2.2) * 0.06;
+      } else {
+        ud.energyShield.coreMat.color.setHex(0xef4444);
+      }
+    }
+  }
+
+  /** Highlights one deterministic random low-poly sub-mesh glowing cyan-blue when Super-HUD-Cockpit is active! */
+  applyWeakspotHighlight(rootMesh, entity, weakspotTier, time) {
+    if (!rootMesh || !entity) return;
+    const show = Boolean(entity.weakspot) && enemyHasVisibleWeakspot(entity.kind, weakspotTier);
+    if (!rootMesh.userData._wsSubMeshes) {
+      const subs = [];
+      rootMesh.traverse((c) => {
+        if (c.isMesh && c.material && !c.userData?._isOutline) subs.push(c);
+      });
+      rootMesh.userData._wsSubMeshes = subs;
+    }
+    const subs = rootMesh.userData._wsSubMeshes;
+    if (!subs.length) return;
+    const idx = (entity.weakspot?.partSeed || 0) % subs.length;
+    const targetMesh = subs[idx];
+
+    if (show) {
+      if (rootMesh.userData._wsActiveMesh && rootMesh.userData._wsActiveMesh !== targetMesh) {
+        const old = rootMesh.userData._wsActiveMesh;
+        if (old.userData._origMat) old.material = old.userData._origMat;
+      }
+      if (!targetMesh.userData._origMat) targetMesh.userData._origMat = targetMesh.material;
+      targetMesh.material = this.weakspotMat;
+      this.weakspotMat.color.setHSL(0.53, 1.0, 0.54 + Math.sin(time * 10.0) * 0.12);
+      rootMesh.userData._wsActiveMesh = targetMesh;
+    } else if (rootMesh.userData._wsActiveMesh) {
+      const old = rootMesh.userData._wsActiveMesh;
+      if (old.userData._origMat) old.material = old.userData._origMat;
+      rootMesh.userData._wsActiveMesh = null;
+    }
+  }
+
+  createWormholeMesh() {
+    const g = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.CircleGeometry(3.2, 12),
+      new THREE.MeshBasicMaterial({ color: 0x05020d, side: THREE.DoubleSide, fog: false }),
+    );
+    g.add(core);
+    const ring1 = new THREE.Mesh(
+      new THREE.TorusGeometry(3.5, 0.35, 6, 14),
+      new THREE.MeshBasicMaterial({ color: 0xa855f7, fog: false }),
+    );
+    g.add(ring1);
+    const ring2 = new THREE.Mesh(
+      new THREE.TorusGeometry(4.6, 0.18, 5, 14),
+      new THREE.MeshBasicMaterial({ color: 0xe879f9, transparent: true, opacity: 0.72, fog: false }),
+    );
+    g.add(ring2);
+    g.userData = { ring1, ring2 };
+    return g;
+  }
+
   syncEntities(sim) {
     const p = sim.plane;
+    const loadout = sim.roguelite?.loadout || sim.loadout || {};
+    const weakspotTier = sim.roguelite?.stats?.weakspotTier ?? (sim.weakspotTier ?? -1);
 
-    // Player jet + damage blink
+    // Hot-swap modular player jet if modules changed!
+    this.ensurePlayerJetMesh(loadout);
+
+    // Player jet + damage blink + modular animations
     simToThreeVec3(p.pos, this.playerMesh.position);
     applySimBasis(this.playerMesh, p.right, p.up, p.fwd);
     this.playerMesh.visible = !(p.invuln > 0 && Math.floor(sim.timeElapsed * 14) % 2 === 0 && !sim.photoMode);
-    this.updateAfterburners(this.playerMesh, p.speed, p.speed > 65.0 || p.boosting, sim.timeElapsed);
+    const boosterOn = Boolean(p.boosting || (p.boosterActiveFlash || 0) > 0 || (p.timeFreezeTimer || 0) > 0 || p.speed > 65.0);
+    this.updateAfterburners(this.playerMesh, p.speed, boosterOn, sim.timeElapsed);
+    this.updateModularJetFX(this.playerMesh, p, sim.timeElapsed);
     if (this.playerMesh.userData.muzzleFlashes) {
       const showMf = (p.muzzleFlashTimer || 0) > 0;
       for (let i = 0; i < this.playerMesh.userData.muzzleFlashes.length; i++) {
@@ -274,6 +400,9 @@ export class GameRenderer {
         m.userData.radarPivot.rotation.y = Math.sin(sim.timeElapsed * 0.9 + e.id) * 1.1;
       }
 
+      // Super-HUD-Cockpit random 3D weakspot highlight
+      this.applyWeakspotHighlight(m, e, weakspotTier, sim.timeElapsed);
+
       // Hit flash visual feedback (only traverse when actually flashing or clearing!)
       const flashOn = e.hitFlash > 0;
       if (flashOn || m.userData._flashing) {
@@ -317,7 +446,6 @@ export class GameRenderer {
           r.rotation.z = sim.timeElapsed * 14.0;
         }
       }
-      // Articulated turret tracking, barrel recoil & muzzle flash!
       if (this.bossMesh.userData.turrets && b.turrets) {
         for (let i = 0; i < b.turrets.length; i++) {
           const ts = b.turrets[i];
@@ -352,6 +480,7 @@ export class GameRenderer {
           }
         }
       });
+      this.applyWeakspotHighlight(this.bossMesh, b, weakspotTier, sim.timeElapsed);
     } else if (this.bossMesh) {
       this.scene.remove(this.bossMesh);
       this.bossMesh = null;
@@ -404,24 +533,96 @@ export class GameRenderer {
       }
     }
 
-    // Homing missiles
+    // Player Missiles (Homing, Ant-Swarm mini-missiles, Davy giant nuclear rocket!)
     const activeMs = new Set();
     for (const ms of sim.missiles) {
       activeMs.add(ms.id);
       let m = this.missileMeshes.get(ms.id);
       if (!m) {
-        m = createMissileModel(false);
+        m = createMissileModel(ms.kind === 'davy');
+        if (ms.kind === 'davy') m.scale.setScalar(2.65);
+        else if (ms.kind === 'ant') m.scale.setScalar(0.58);
         this.missileMeshes.set(ms.id, m);
         this.scene.add(m);
       }
       simToThreeVec3(ms.pos, m.position);
       this._tmpVec2.set(ms.pos[0] - ms.fwd[0] * 5, ms.pos[1] - ms.fwd[1] * 5, -(ms.pos[2] - ms.fwd[2] * 5));
-      m.lookAt(this._tmpVec2); // local +Z faces tail -> nose points along fwd!
+      m.lookAt(this._tmpVec2);
     }
     for (const [id, m] of this.missileMeshes.entries()) {
       if (!activeMs.has(id)) {
         this.scene.remove(m);
         this.missileMeshes.delete(id);
+      }
+    }
+
+    // Bomber-Body falling bombs
+    const activeBm = new Set();
+    for (const bm of (sim.bombs || [])) {
+      activeBm.add(bm.id);
+      let m = this.bombMeshes.get(bm.id);
+      if (!m) {
+        m = new THREE.Mesh(this.bombGeo, this.bombMat);
+        this.bombMeshes.set(bm.id, m);
+        this.scene.add(m);
+      }
+      simToThreeVec3(bm.pos, m.position);
+      m.rotation.z = sim.timeElapsed * 4.0;
+    }
+    for (const [id, m] of this.bombMeshes.entries()) {
+      if (!activeBm.has(id)) {
+        this.scene.remove(m);
+        this.bombMeshes.delete(id);
+      }
+    }
+
+    // Slowly falling Minecraft-merged 3D XP Orbs
+    const activeXp = new Set();
+    for (const orb of (sim.xpOrbs || [])) {
+      activeXp.add(orb.id);
+      let m = this.xpOrbMeshes.get(orb.id);
+      if (!m) {
+        m = new THREE.Mesh(this.xpOrbGeo, this.xpMatSmall);
+        this.xpOrbMeshes.set(orb.id, m);
+        this.scene.add(m);
+      }
+      simToThreeVec3(orb.pos, m.position);
+      const val = orb.value || 10;
+      m.material = val >= 60 ? this.xpMatBig : val >= 25 ? this.xpMatMed : this.xpMatSmall;
+      const sc = Math.min(2.8, 0.72 + Math.log10(Math.max(10, val)) * 0.65);
+      m.scale.setScalar(sc * (0.92 + Math.sin(sim.timeElapsed * 6.0 + orb.id) * 0.1));
+      m.rotation.set(sim.timeElapsed * 2.2 + orb.id, sim.timeElapsed * 3.1, 0);
+    }
+    for (const [id, m] of this.xpOrbMeshes.entries()) {
+      if (!activeXp.has(id)) {
+        this.scene.remove(m);
+        this.xpOrbMeshes.delete(id);
+      }
+    }
+
+    // Warp-Booster black/violet 3D Wormhole Portals
+    const activeWh = new Set();
+    for (const wh of (sim.wormholes || [])) {
+      activeWh.add(wh.id);
+      let m = this.wormholeMeshes.get(wh.id);
+      if (!m) {
+        m = this.createWormholeMesh();
+        this.wormholeMeshes.set(wh.id, m);
+        this.scene.add(m);
+      }
+      simToThreeVec3(wh.pos, m.position);
+      this._tmpVec2.set(wh.pos[0] + wh.fwd[0] * 10, wh.pos[1] + wh.fwd[1] * 10, -(wh.pos[2] + wh.fwd[2] * 10));
+      m.lookAt(this._tmpVec2);
+      const u = Math.max(0, Math.min(1, wh.timer / Math.max(0.01, wh.maxTimer)));
+      const sc = Math.sin(u * Math.PI) * 1.35 + 0.15;
+      m.scale.setScalar(sc);
+      if (m.userData.ring1) m.userData.ring1.rotation.z = sim.timeElapsed * 8.0;
+      if (m.userData.ring2) m.userData.ring2.rotation.z = -sim.timeElapsed * 5.0;
+    }
+    for (const [id, m] of this.wormholeMeshes.entries()) {
+      if (!activeWh.has(id)) {
+        this.scene.remove(m);
+        this.wormholeMeshes.delete(id);
       }
     }
 
@@ -481,7 +682,16 @@ export class GameRenderer {
   }
 
   clearDynamicEntities() {
-    for (const map of [this.enemyMeshes, this.projMeshes, this.missileMeshes, this.samMeshes, this.flareMeshes]) {
+    for (const map of [
+      this.enemyMeshes,
+      this.projMeshes,
+      this.missileMeshes,
+      this.bombMeshes,
+      this.xpOrbMeshes,
+      this.wormholeMeshes,
+      this.samMeshes,
+      this.flareMeshes,
+    ]) {
       for (const m of map.values()) this.scene.remove(m);
       map.clear();
     }
@@ -624,17 +834,21 @@ export class GameRenderer {
     const contrailRate = this.perfMode ? 0.14 : 0.45;
     const enemyContrailRate = this.perfMode ? 0.12 : 0.35;
 
-    // Update sky, ocean, islands around smoothed local player
-    this.sky.update(this.camera.position, clouds);
+    // Update sky (with Stratosphere fog transition!), ocean, islands around smoothed local player
+    this.sky.update(this.camera.position, clouds, this.scene);
     this.ocean.update(renderTime, me.pos, this.camera.position);
     this.islands.update(me.pos);
+
+    // Hot-swap local VS player modular jet
+    this.ensurePlayerJetMesh(me.loadout || {}, me.color || null);
 
     // Local player jet + wingtip contrails / damage smoke
     this.playerMesh.visible = me.alive && !(me.invuln > 0 && Math.floor(renderTime * 12) % 2 === 0);
     if (me.alive) {
       simToThreeVec3(me.pos, this.playerMesh.position);
       applySimBasis(this.playerMesh, me.right, me.up, me.fwd);
-      this.updateAfterburners(this.playerMesh, me.speed, me.speed > 65 || me.boosting, renderTime);
+      this.updateAfterburners(this.playerMesh, me.speed, me.speed > 65 || me.boosting || (me.timeFreezeTimer || 0) > 0, renderTime);
+      this.updateModularJetFX(this.playerMesh, me, renderTime);
       if (me.speed > 56 && Math.random() < contrailRate) {
         for (const side of [-2.2, 2.2]) {
           this._addVsParticle(
@@ -650,21 +864,27 @@ export class GameRenderer {
       }
     }
 
-    // Remote players (smoothed + afterburners + muzzle flash + contrails!)
+    // Remote players (modular jets + afterburners + muzzle flash + weakspots + contrails!)
+    const myWsTier = me.weakspotTier ?? -1;
     const activeRemote = new Set();
     for (const rp of state.players) {
       if (rp.id === me.id || !rp.alive) continue;
       activeRemote.add(rp.id);
       const rs = smoothEntity(`p:${rp.id}`, rp.pos, rp.fwd, rp.right, rp.up, rp.speed, null, 15.0);
+      const teamCol = state.rules.teamMode === 'teams' ? (rp.team === 'red' ? '#ef4444' : '#38bdf8') : (rp.color || null);
+      const wantSig = getLoadoutSignature(rp.loadout || {}, teamCol);
       let m = this.remotePlayerMeshes.get(rp.id);
-      if (!m) {
-        m = createJetModel(rp.team === 'red' && state.rules.teamMode === 'teams' ? 'fighter' : 'player');
+      if (!m || m.userData?.loadoutKey !== wantSig) {
+        if (m) this.scene.remove(m);
+        m = createModularJetModel(rp.loadout || {}, { teamColor: teamCol });
         this.remotePlayerMeshes.set(rp.id, m);
         this.scene.add(m);
       }
       simToThreeVec3(rs.pos, m.position);
       applySimBasis(m, rs.right, rs.up, rs.fwd);
-      this.updateAfterburners(m, rp.speed, rp.speed > 65 || rp.boosting, renderTime + rp.id);
+      this.updateAfterburners(m, rp.speed, rp.speed > 65 || rp.boosting || (rp.timeFreezeTimer || 0) > 0, renderTime + rp.id);
+      this.updateModularJetFX(m, rp, renderTime + rp.id);
+      this.applyWeakspotHighlight(m, { kind: 'player', weakspot: rp.weakspot }, myWsTier, renderTime);
       if (m.userData.muzzleFlashes) {
         const showMf = (rp.muzzleFlashTimer || 0) > 0;
         for (const mf of m.userData.muzzleFlashes) {
@@ -720,8 +940,8 @@ export class GameRenderer {
     }));
 
     const smoothMissiles = (state.missiles || []).map((ms) => {
-      const p = [ms.pos[0] + ms.fwd[0] * 126.0 * age, ms.pos[1] + ms.fwd[1] * 126.0 * age, ms.pos[2] + ms.fwd[2] * 126.0 * age];
-      // Rich homing missile smoke + glowing exhaust trail!
+      const spd = ms.kind === 'davy' ? 88.0 : ms.kind === 'ant' ? 112.0 : 126.0;
+      const p = [ms.pos[0] + ms.fwd[0] * spd * age, ms.pos[1] + ms.fwd[1] * spd * age, ms.pos[2] + ms.fwd[2] * spd * age];
       this._addVsParticle([p[0] - ms.fwd[0] * 1.6, p[1] - ms.fwd[1] * 1.6, p[2] - ms.fwd[2] * 1.6], [(Math.random() - 0.5) * 1.8, (Math.random() - 0.5) * 1.8 + 0.6, (Math.random() - 0.5) * 1.8], 'smoke', 0.95);
       if (Math.random() < 0.7) {
         this._addVsParticle([p[0] - ms.fwd[0] * 1.2, p[1] - ms.fwd[1] * 1.2, p[2] - ms.fwd[2] * 1.2], [-ms.fwd[0] * 12, -ms.fwd[1] * 12, -ms.fwd[2] * 12], 'fire', 0.22);
@@ -742,12 +962,10 @@ export class GameRenderer {
       return f;
     });
 
-    // Clean stale smooth cache entries
     for (const k of this._vsSmooth.keys()) {
       if (!activeSmooth.has(k)) this._vsSmooth.delete(k);
     }
 
-    // Trigger local particle bursts & water plumes for any newly arrived explosion
     for (const ex of (state.explosions || [])) {
       if (!this._vsSeenExplosions.has(ex.id)) {
         this._vsSeenExplosions.add(ex.id);
@@ -778,7 +996,6 @@ export class GameRenderer {
     }
     if (this._vsSeenExplosions.size > 120) this._vsSeenExplosions.clear();
 
-    // Advance client-side VS particles & water plumes
     for (const pt of this._vsParticles) {
       pt.life -= frameDt;
       if (pt.kind === 'splash' || pt.kind === 'debris') {
@@ -802,11 +1019,16 @@ export class GameRenderer {
     this.syncEntities({
       timeElapsed: renderTime,
       photoMode: false,
+      loadout: me.loadout || {},
+      weakspotTier: myWsTier,
       plane: { ...me, invuln: 0 },
       enemies: smoothEnemies,
       boss: null,
       projectiles: smoothProjs,
       missiles: smoothMissiles,
+      bombs: state.bombs || [],
+      wormholes: state.wormholes || [],
+      xpOrbs: [],
       enemySams: smoothSams,
       flares: smoothFlares,
     });
@@ -817,12 +1039,10 @@ export class GameRenderer {
       mushroomClouds: [],
       waterPlumes: this._vsWaterPlumes,
     });
-    // Restore local player visibility after syncEntities touched it
     this.playerMesh.visible = me.alive && !(me.invuln > 0 && Math.floor(renderTime * 12) % 2 === 0);
 
     this.renderer.render(this.scene, this.camera);
 
-    // Derive exact camRight matching the smoothed camera for zero-lag off-screen chase projection
     const crx = me.camUp[1] * me.camFwd[2] - me.camUp[2] * me.camFwd[1];
     const cry = me.camUp[2] * me.camFwd[0] - me.camUp[0] * me.camFwd[2];
     const crz = me.camUp[0] * me.camFwd[1] - me.camUp[1] * me.camFwd[0];
@@ -835,7 +1055,7 @@ export class GameRenderer {
   render(sim) {
     this.clearRemotePlayers();
     this.syncCamera(sim);
-    this.sky.update(this.camera.position, sim.clouds);
+    this.sky.update(this.camera.position, sim.clouds, this.scene);
     this.ocean.update(sim.timeElapsed, sim.plane.pos, this.camera.position);
     this.islands.update(sim.plane.pos);
     this.syncEntities(sim);

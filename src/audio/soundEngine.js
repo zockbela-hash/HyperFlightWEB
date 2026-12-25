@@ -1,4 +1,4 @@
-// Procedural Web Audio API Sound Engine for HyperFlightWEB v1.1.3.
+// Procedural Web Audio API Sound Engine for HyperFlightWEB v2.0.0.
 // Zero external audio files — works offline in browsers, iPad PWA, and Electron AppImage.
 // Covers: UI clicks/nav/tabs, continuous jet engine, bullets, missiles, flares, lock-on,
 // SAM warning alarm, hits, scaled explosions, Goliath Zeppelin horn/flak, Titan Battleship horn/cannon,
@@ -351,15 +351,82 @@ export class SoundEngine {
     this.playTone(120, 460, 0.9, 'triangle', 0.08, 0.08);
   }
 
+  // ---- Roguelite v2.0.0 Procedural Sound FX ----
+  playXpPickup() {
+    this.playTone(680, 980, 0.08, 'sine', 0.06);
+  }
+
+  playLevelUp() {
+    this.playTone(523.25, 523.25, 0.14, 'triangle', 0.12, 0.0);
+    this.playTone(659.25, 659.25, 0.14, 'triangle', 0.12, 0.11);
+    this.playTone(783.99, 783.99, 0.18, 'triangle', 0.14, 0.22);
+    this.playTone(1046.5, 1046.5, 0.34, 'sine', 0.15, 0.34);
+  }
+
+  playWorkshopUpgrade() {
+    this.playTone(420, 620, 0.09, 'square', 0.07, 0.0);
+    this.playTone(620, 940, 0.14, 'triangle', 0.10, 0.07);
+  }
+
+  playWarpJump() {
+    this.playTone(180, 980, 0.26, 'sawtooth', 0.14);
+    this.playNoise(0.28, 1600, 'bandpass', 0.18, 280);
+  }
+
+  playTimeFreeze(active) {
+    if (active) {
+      this.playTone(520, 65, 0.55, 'sine', 0.22);
+      this.playNoise(0.35, 900, 'lowpass', 0.14, 120);
+    } else {
+      this.playTone(85, 480, 0.32, 'sine', 0.14);
+    }
+  }
+
+  playDavyLaunch() {
+    this.playTone(110, 42, 0.65, 'sawtooth', 0.22);
+    this.playNoise(0.75, 1100, 'lowpass', 0.24, 180);
+  }
+
+  playBombDrop() {
+    this.playTone(640, 210, 0.28, 'sine', 0.09);
+  }
+
+  playShieldHit(broken = false) {
+    if (broken) {
+      this.playTone(740, 120, 0.42, 'sawtooth', 0.18);
+      this.playNoise(0.3, 2400, 'highpass', 0.16, 400);
+    } else {
+      this.playTone(880, 440, 0.14, 'triangle', 0.12);
+    }
+  }
+
+  playCritHit() {
+    this.playTone(1240, 1760, 0.09, 'triangle', 0.11);
+  }
+
+  playGunshipFire() {
+    this.playTone(125, 45, 0.18, 'square', 0.11);
+    this.playNoise(0.14, 720, 'lowpass', 0.12, 180);
+  }
+
   handleSimEvent(evt, playerPos = null) {
     if (!evt) return;
     const { type, payload } = evt;
     if (type === 'laser' || type === 'bullet') this.playBulletShot();
     else if (type === 'missile_launch') this.playMissileLaunch();
     else if (type === 'missile_recharged') this.playMissileRecharge();
-    else if (type === 'flare') this.playFlareDeploy();
+    else if (type === 'flare' || type === 'flare_deploy') this.playFlareDeploy();
     else if (type === 'lock_toggle') this.playLockToggle(payload?.enabled);
     else if (type === 'hit') this.playHitConfirm();
+    else if (type === 'crit_hit') this.playCritHit();
+    else if (type === 'xp_pickup') this.playXpPickup();
+    else if (type === 'level_up') this.playLevelUp();
+    else if (type === 'warp_jump') this.playWarpJump();
+    else if (type === 'time_freeze') this.playTimeFreeze(payload?.active);
+    else if (type === 'davy_launch') this.playDavyLaunch();
+    else if (type === 'bomb_drop') this.playBombDrop();
+    else if (type === 'shield_hit') this.playShieldHit(payload?.broken);
+    else if (type === 'gunship_fire') this.playGunshipFire();
     else if (type === 'player_damage') this.playPlayerDamage();
     else if (type === 'explosion') this.playExplosion(payload?.scale || 1.0);
     else if (type === 'water_splash') this.playSplash(payload?.big);

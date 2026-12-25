@@ -16,8 +16,13 @@ import {
   vNorm,
   vSub,
 } from '../core/math3d.js';
+import {
+  SECONDARY_META,
+  enemyHasVisibleWeakspot,
+} from '../core/rogueliteCatalog.js';
 import { getIslandGroundHeight, getSurfaceType, getTileIsland } from '../core/terrain.js';
 import {
+  createBomb,
   createEnemy,
   createEnemySAM,
   createExplosion,
@@ -25,15 +30,19 @@ import {
   createHomingMissile,
   createPlane,
   createProjectile,
+  createWormhole,
   resetEntityIds,
+  rollWeakspot,
 } from './entities.js';
+import { RogueliteState } from './rogueliteState.js';
 
 export const DEFAULT_VS_RULES = {
-  teamMode: 'ffa',    // 'ffa' | 'teams'
-  maxPlayers: 4,      // 2..8 (up to 4v4)
-  killLimit: 10,      // 0 = unlimited, else 3/5/10/15/20
-  timeLimitSec: 180,  // 0 = unlimited, else seconds
-  respawnSec: 3,      // 2..6
+  teamMode: 'ffa',       // 'ffa' | 'teams'
+  maxPlayers: 4,         // 2..8 (up to 4v4)
+  killLimit: 10,         // 0 = unlimited, else 3/5/10/15/20
+  timeLimitSec: 180,     // 0 = unlimited, else seconds
+  respawnSec: 3,         // 2..6
+  maxWorkshopLevel: 0,   // 0 = unlimited, else max upgrade level per stat
   aiEnabled: false,
   samsEnabled: true,
 };
@@ -66,29 +75,44 @@ function rv3(v) {
   return [r3(v[0]), r3(v[1]), r3(v[2])];
 }
 
+function safeNonNegNum(val, fallback) {
+  if (val === undefined || val === null || val === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.max(0, n) : fallback;
+}
+
 export class VSSimulation {
   constructor(rules = {}) {
-    this.rules = { ...DEFAULT_VS_RULES, ...rules };
+    this.rules = { ...DEFAULT_VS_RULES };
+    this.setRules(rules);
     this.players = new Map(); // id -> playerState
     this.inputs = new Map();  // id -> latest input frame
     this.resetMatch();
   }
 
-  setRules(nextRules) {
+  setRules(nextRules = {}) {
+    const prevCap = this.rules?.maxWorkshopLevel || 0;
     this.rules = {
       ...this.rules,
       ...nextRules,
-      maxPlayers: clamp(Number(nextRules.maxPlayers ?? this.rules.maxPlayers), 2, 8),
-      killLimit: Math.max(0, Number(nextRules.killLimit ?? this.rules.killLimit)),
-      timeLimitSec: Math.max(0, Number(nextRules.timeLimitSec ?? this.rules.timeLimitSec)),
-      respawnSec: clamp(Number(nextRules.respawnSec ?? this.rules.respawnSec), 1, 10),
-      teamMode: nextRules.teamMode === 'teams' ? 'teams' : 'ffa',
+      maxPlayers: clamp(safeNonNegNum(nextRules.maxPlayers, this.rules.maxPlayers), 2, 8),
+      killLimit: safeNonNegNum(nextRules.killLimit, this.rules.killLimit),
+      timeLimitSec: safeNonNegNum(nextRules.timeLimitSec, this.rules.timeLimitSec),
+      respawnSec: clamp(safeNonNegNum(nextRules.respawnSec, this.rules.respawnSec), 1, 10),
+      maxWorkshopLevel: Math.floor(safeNonNegNum(nextRules.maxWorkshopLevel, this.rules.maxWorkshopLevel)),
+      teamMode: (nextRules.teamMode ?? this.rules.teamMode) === 'teams' ? 'teams' : 'ffa',
       aiEnabled: Boolean(nextRules.aiEnabled ?? this.rules.aiEnabled),
       samsEnabled: Boolean(nextRules.samsEnabled ?? this.rules.samsEnabled),
     };
+    if (this.players && this.rules.maxWorkshopLevel !== prevCap && this.rules.maxWorkshopLevel > 0) {
+      for (const ps of this.players.values()) {
+        ps.rogue.clampToCap(this.rules.maxWorkshopLevel);
+        this.syncPlayerRoguelite(ps);
+      }
+    }
   }
 
-  addPlayer(id, name = 'PILOT', team = null, color = null) {
+  addPlayer(id, name = 'PILOT', team = null, color = null, loadoutConfig = null) {
     const idx = this.players.size;
     let assignedTeam = team;
     if (!assignedTeam) {
@@ -101,6 +125,10 @@ export class VSSimulation {
       assignedTeam = blue <= red ? 'blue' : 'red';
     }
     const plane = createPlane(id);
+    const rogue = new RogueliteState();
+    if (loadoutConfig) {
+      rogue.applyLoadoutConfig(loadoutConfig, this.rules.maxWorkshopLevel || 0);
+    }
     const pState = {
       id,
       name: String(name || 'PILOT').slice(0, 14).toUpperCase(),
@@ -116,11 +144,14 @@ export class VSSimulation {
       prevToggleLock: false,
       prevMissileBtn: false,
       prevFlareBtn: false,
+      prevBoostBtn: false,
       lastTapTime: { up: -10, down: -10, left: -10, right: -10 },
       camPos: [0, 34, -8.5],
       camFwd: [0, 0, 1],
       camUp: [0, 1, 0],
       camRight: [1, 0, 0],
+      rogue,
+      weakspot: rollWeakspot('player'),
       plane,
     };
     this.players.set(id, pState);
@@ -128,9 +159,43 @@ export class VSSimulation {
     return pState;
   }
 
+  setPlayerLoadout(id, loadoutConfig) {
+    const ps = this.players.get(id);
+    if (!ps || !loadoutConfig) return;
+    ps.rogue.applyLoadoutConfig(loadoutConfig, this.rules.maxWorkshopLevel || 0);
+    this.syncPlayerRoguelite(ps, { refillVitals: true });
+  }
+
+  syncPlayerRoguelite(pState, { refillVitals = false } = {}) {
+    const p = pState.plane;
+    const s = pState.rogue.stats;
+    p.maxHp = s.maxHp;
+    if (refillVitals) p.hp = s.maxHp;
+    else p.hp = Math.min(p.hp, s.maxHp);
+    p.shieldMaxHp = s.shieldMaxHp;
+    if (refillVitals) p.shieldHp = s.shieldMaxHp;
+    else p.shieldHp = Math.min(p.shieldHp || 0, s.shieldMaxHp);
+    p.heavyChargesMax = s.deathSaves;
+    if (refillVitals) p.heavyCharges = s.deathSaves;
+    else p.heavyCharges = Math.min(p.heavyCharges || 0, s.deathSaves);
+    p.lockEnabled = s.hasRadarCone;
+    if (!s.hasRadarCone) {
+      p.lockedTargetId = null;
+      p.lockTimer = 0;
+    }
+    p.selectedSecondary = pState.rogue.selectedSecondary;
+    p.maxMissiles = s.hasHoming ? PLAYER.MAX_MISSILES : 0;
+    if (refillVitals) p.missiles = p.maxMissiles;
+    else p.missiles = Math.min(p.missiles || 0, p.maxMissiles);
+  }
+
   removePlayer(id) {
     this.players.delete(id);
     this.inputs.delete(id);
+    if (this.timeFreezeOwnerId === id) {
+      this.timeFreezeOwnerId = null;
+      this.timeFreezeRemaining = 0;
+    }
   }
 
   setInput(id, inp) {
@@ -149,11 +214,15 @@ export class VSSimulation {
     this.enemies = [];
     this.projectiles = [];
     this.missiles = [];
+    this.bombs = [];
+    this.wormholes = [];
     this.enemySams = [];
     this.flares = [];
     this.explosions = [];
     this.particles = [];
     this.clouds = [];
+    this.timeFreezeOwnerId = null;
+    this.timeFreezeRemaining = 0;
     for (let i = 0; i < WORLD.CLOUD_COUNT; i++) {
       this.clouds.push({
         id: i + 1,
@@ -257,6 +326,7 @@ export class VSSimulation {
     const up = vCross(fwd, right);
 
     const p = pState.plane;
+    const s = pState.rogue.stats;
     p.pos = [x, y, z];
     p.fwd = fwd;
     p.right = right;
@@ -268,21 +338,40 @@ export class VSSimulation {
     p.chaseDir = [...fwd];
     p.chaseYaw = Math.atan2(fwd[0], fwd[2]);
     p.chasePitch = 0;
-    p.speed = PLAYER.SPEED_CRUISE;
+    p.speed = s.cruiseSpeed;
     p.sinkVel = 0;
-    p.hp = PLAYER.MAX_HP;
-    p.missiles = PLAYER.MAX_MISSILES;
+    p.maxHp = s.maxHp;
+    p.hp = s.maxHp;
+    p.shieldMaxHp = s.shieldMaxHp;
+    p.shieldHp = s.shieldMaxHp;
+    p.heavyChargesMax = s.deathSaves;
+    p.heavyCharges = s.deathSaves;
+    p.heavyRechargeTimer = 0;
+    p.maxMissiles = s.hasHoming ? PLAYER.MAX_MISSILES : 0;
+    p.missiles = p.maxMissiles;
     p.missileRecharge = 0;
     p.missileCd = 0;
+    p.davyCd = 0;
+    p.bombCd = 0;
+    p.antCd = 0;
+    p.warpCd = 0;
+    p.timeFreezeCd = 0;
+    p.timeFreezeTimer = 0;
+    p.rearTurretCd = 0;
+    p.gunshipCd = 0;
+    p.ramCd = 0;
     p.flareCd = 0;
     p.shootCd = 0;
     p.muzzleFlashTimer = 0;
     p.invuln = 2.4;
     p.dodgeInvuln = 0;
     p.trick = null;
+    p.lockEnabled = s.hasRadarCone;
     p.lockedTargetId = null;
     p.lockTimer = 0;
+    p.selectedSecondary = pState.rogue.selectedSecondary;
 
+    pState.weakspot = rollWeakspot('player');
     pState.alive = true;
     pState.respawnTimer = 0;
     pState.camFwd = [...fwd];
@@ -371,6 +460,19 @@ export class VSSimulation {
 
   startTrick(pState, kind) {
     const p = pState.plane;
+    const s = pState.rogue.stats;
+    if ((kind === 'roll_left' || kind === 'roll_right') && !s.hasBarrelRoll) {
+      this.showPlayerMsg(pState, 'SEITENRUDER-MODUL BENÖTIGT!', 0.9);
+      return;
+    }
+    if (kind === 'cobra' && !s.hasDrift) {
+      this.showPlayerMsg(pState, 'VEKTORING-THRUSTER BENÖTIGT!', 0.9);
+      return;
+    }
+    if (kind === 'turn180' && !s.hasTurn180) {
+      this.showPlayerMsg(pState, 'HÖHENRUDER-MODUL BENÖTIGT!', 0.9);
+      return;
+    }
     p.trick = kind;
     p.trickTimer = 0;
     p.trickBaseFwd = [...p.fwd];
@@ -379,9 +481,9 @@ export class VSSimulation {
     p.retX = 0;
     p.retY = 0;
     if (kind === 'roll_left' || kind === 'roll_right') {
-      p.trickDuration = TRICKS.ROLL_DURATION;
-      p.trickCd = TRICKS.ROLL_CD;
-      p.dodgeInvuln = TRICKS.ROLL_DODGE_INVULN;
+      p.trickDuration = s.rollDuration;
+      p.trickCd = s.rollCd;
+      p.dodgeInvuln = s.rollInvuln;
       this.showPlayerMsg(pState, 'AUSWEICHROLLE!', 0.85);
     } else if (kind === 'cobra') {
       p.trickDuration = TRICKS.COBRA_DURATION;
@@ -393,9 +495,9 @@ export class VSSimulation {
       p.dodgeInvuln = TRICKS.COBRA_DODGE_INVULN;
       this.showPlayerMsg(pState, 'KVOCHUR’S BELL!', 1.0);
     } else if (kind === 'turn180') {
-      p.trickDuration = TRICKS.TURN180_DURATION;
-      p.trickCd = TRICKS.TURN180_CD;
-      p.dodgeInvuln = TRICKS.TURN180_DODGE_INVULN;
+      p.trickDuration = s.turn180Duration;
+      p.trickCd = s.turn180Cd;
+      p.dodgeInvuln = s.turn180Invuln;
       this.showPlayerMsg(pState, '180°-WENDE!', 0.85);
     }
   }
@@ -447,11 +549,15 @@ export class VSSimulation {
     }
   }
 
-  awardKill(attackerId, victimLabel, method = 'LASER') {
+  awardKill(attackerId, victimLabel, method = 'KANONE') {
     const atk = this.players.get(attackerId);
     if (!atk) return;
     atk.kills += 1;
-    atk.score += method === 'RAKETE' ? 300 : 200;
+    atk.score += method === 'RAKETE' || method === 'DAVY' ? 300 : 200;
+    const s = atk.rogue.stats;
+    if (s.hasCollectorTank && atk.alive && !s.noNormalHeal) {
+      atk.plane.hp = Math.min(atk.plane.maxHp, atk.plane.hp + s.hpPerKill);
+    }
     if (this.rules.teamMode === 'teams') {
       this.teamScore[atk.team] = (this.teamScore[atk.team] || 0) + 1;
     }
@@ -459,16 +565,65 @@ export class VSSimulation {
     this.checkWinConditions();
   }
 
-  damagePlayer(victim, attackerId, amount = 1, method = 'LASER') {
+  computeCritMultiplier(attackerId, targetKind, targetBasis, weakspot, segA, segB) {
+    const atk = this.players.get(attackerId);
+    if (!atk || !weakspot) return 1.0;
+    const s = atk.rogue.stats;
+    if (!s.hasSuperHud || !enemyHasVisibleWeakspot(targetKind, s.weakspotTier)) return 1.0;
+    const loc = weakspot.local || [0, 0, 0];
+    const wsWorld = vAdd(
+      targetBasis.pos,
+      vAdd(
+        vMul(targetBasis.right, loc[0]),
+        vAdd(vMul(targetBasis.up, loc[1]), vMul(targetBasis.fwd, loc[2])),
+      ),
+    );
+    const d = distPointToSegment(wsWorld, segA, segB);
+    if (d <= (weakspot.radius || 2.0) + 1.2) {
+      this.showPlayerMsg(atk, `SCHWACHSTELLE CRIT! (×${s.critMultiplier.toFixed(1)})`, 0.75);
+      return s.critMultiplier;
+    }
+    return 1.0;
+  }
+
+  damagePlayer(victim, attackerId, amount = 1, method = 'KANONE', { ignoreInvuln = false } = {}) {
     const p = victim.plane;
-    if (!victim.alive || p.invuln > 0 || p.dodgeInvuln > 0) return false;
-    p.hp -= amount;
-    p.invuln = 0.55;
-    this.showPlayerMsg(victim, `TREFFER! (-${amount})`, 0.9);
+    if (!victim.alive || (!ignoreInvuln && (p.invuln > 0 || p.dodgeInvuln > 0))) return false;
+    const s = victim.rogue.stats;
+
+    let rem = amount;
+    // Energy Shield absorbs damage before hull HP
+    if (s.hasEnergyShield && (p.shieldHp || 0) > 0 && method !== 'INSEL-KOLLISION') {
+      const abs = Math.min(p.shieldHp, rem);
+      p.shieldHp -= abs;
+      rem -= abs;
+      if (rem <= 0.01) {
+        p.invuln = 0.25;
+        this.showPlayerMsg(victim, `SCHILD GETROFFEN! (${p.shieldHp.toFixed(1)})`, 0.75);
+        return true;
+      }
+    }
+
+    // Heavy-Cockpit death save absorbs lethal hits (including terrain crashes!)
+    if (p.hp - rem <= 0 && s.hasHeavyCockpit && (p.heavyCharges || 0) > 0) {
+      p.heavyCharges -= 1;
+      p.hp = Math.max(1, p.hp);
+      p.invuln = 1.6;
+      this.showPlayerMsg(victim, `HEAVY-COCKPIT RETTUNG! (${p.heavyCharges} ÜBRIG)`, 1.2);
+      return true;
+    }
+
+    p.hp -= rem;
+    p.invuln = method === 'KANONE' ? 0.14 : 0.45;
+    this.showPlayerMsg(victim, `TREFFER! (-${rem.toFixed(1)})`, 0.85);
     if (p.hp <= 0) {
       victim.alive = false;
       victim.deaths += 1;
       victim.respawnTimer = this.rules.respawnSec;
+      if (this.timeFreezeOwnerId === victim.id) {
+        this.timeFreezeOwnerId = null;
+        this.timeFreezeRemaining = 0;
+      }
       this.spawnExplosion(p.pos, 2.2, 0.95);
       if (attackerId && attackerId !== victim.id && this.players.has(attackerId)) {
         this.awardKill(attackerId, victim.name, method);
@@ -492,8 +647,140 @@ export class VSSimulation {
     return null;
   }
 
+  detonateSplash(ownerId, center, radius, damage, method = 'EXPLOSION') {
+    this.spawnExplosion(center, Math.max(1.8, radius * 0.14), 1.05);
+    for (const ps of this.players.values()) {
+      if (!ps.alive || ps.id === ownerId || this.areAllies(ownerId, ps.id)) continue;
+      const d = vLen(vSub(ps.plane.pos, center));
+      if (d <= radius) {
+        const falloff = clamp(1.0 - (d / radius) * 0.55, 0.45, 1.0);
+        this.damagePlayer(ps, ownerId, Math.max(1, Math.round(damage * falloff * 10) / 10), method);
+      }
+    }
+    for (const e of this.enemies) {
+      if (!e.alive) continue;
+      const d = vLen(vSub(e.pos, center));
+      if (d <= radius + 4.0) {
+        e.hp -= damage;
+        e.hitFlash = 0.14;
+        if (e.hp <= 0) {
+          e.alive = false;
+          this.spawnExplosion(e.pos, 1.8);
+          const atk = this.players.get(ownerId);
+          if (atk) atk.score += e.points;
+        }
+      }
+    }
+  }
+
+  fireSecondary(pState) {
+    const p = pState.plane;
+    const s = pState.rogue.stats;
+    const sec = pState.rogue.selectedSecondary;
+    if (!sec || sec === 'none') {
+      this.showPlayerMsg(pState, 'KEINE SEKUNDÄRWAFFE GEWÄHLT', 0.8);
+      return;
+    }
+    const aimDir = (p.trick !== null || p.controlStyle === 'chase') ? p.fwd : this.getAimDir(pState);
+    const launchPos = vSub(p.pos, vMul(p.up, 0.7));
+
+    if (sec === 'homing' && s.hasHoming) {
+      if (p.missiles > 0 && p.missileCd <= 0) {
+        p.missiles -= 1;
+        p.missileCd = PLAYER.MISSILE_CD;
+        const tgt = s.hasRadarCone && p.lockTimer >= PLAYER.LOCK_TIME ? p.lockedTargetId : null;
+        const ms = createHomingMissile(launchPos, aimDir, tgt, 126.0, {
+          kind: 'homing',
+          damage: s.homingDamage,
+          turnRate: 4.6,
+        });
+        ms.ownerId = pState.id;
+        this.missiles.push(ms);
+        this.showPlayerMsg(pState, tgt ? 'HOMING START! (LOCK)' : 'RAKETE START! (UNGELENKT)', 0.9);
+      }
+      return;
+    }
+
+    if (sec === 'ant' && s.hasAntMissiles) {
+      if ((p.antCd || 0) > 0) return;
+      p.antCd = s.antReload;
+      const count = Math.max(4, Math.min(36, s.antCount));
+      // Build target pool (enemy players + living AI enemies) for anti-overkill allocation!
+      const pool = [];
+      for (const other of this.players.values()) {
+        if (!other.alive || this.areAllies(pState.id, other.id)) continue;
+        const dist = vLen(vSub(other.plane.pos, p.pos));
+        const maxD = Math.min(s.hasRadarCone ? Math.max(260, s.lockRange) : 220, other.rogue.stats.stealthDist || 9999);
+        if (dist <= maxD) pool.push({ id: other.id, need: Math.max(1, Math.ceil((other.plane.hp + (other.plane.shieldHp || 0)) / 1.1)), assigned: 0 });
+      }
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        if (vLen(vSub(e.pos, p.pos)) <= 240) {
+          pool.push({ id: e.id, need: Math.max(1, Math.ceil(e.hp / 1.1)), assigned: 0 });
+        }
+      }
+      for (let i = 0; i < count; i++) {
+        let tgtId = null;
+        if (pool.length > 0) {
+          const under = pool.filter((c) => c.assigned < c.need);
+          const pickFrom = under.length > 0 ? under : pool;
+          const chosen = pickFrom[i % pickFrom.length];
+          chosen.assigned += 1;
+          tgtId = chosen.id;
+        }
+        const side = (i % 2 === 0 ? -1 : 1) * (1.2 + (i % 4) * 0.35);
+        const spread = vNorm(vAdd(aimDir, vAdd(vMul(p.right, (Math.random() - 0.5) * 0.25), vMul(p.up, (Math.random() - 0.5) * 0.2))));
+        const pos = vAdd(launchPos, vMul(p.right, side));
+        const ms = createHomingMissile(pos, spread, tgtId, 114.0, {
+          kind: 'ant',
+          damage: 1.1,
+          turnRate: 5.8,
+          life: 4.5,
+        });
+        ms.ownerId = pState.id;
+        this.missiles.push(ms);
+      }
+      this.showPlayerMsg(pState, `ANT-SCHWARM! (${count}×)`, 1.0);
+      return;
+    }
+
+    if (sec === 'davy' && s.hasDavyCone) {
+      if ((p.davyCd || 0) > 0) return;
+      p.davyCd = s.davyCd;
+      const tgt = s.hasRadarCone && p.lockTimer >= PLAYER.LOCK_TIME ? p.lockedTargetId : null;
+      const nosePos = vAdd(p.pos, vMul(p.fwd, 3.2));
+      const ms = createHomingMissile(nosePos, aimDir, tgt, 88.0, {
+        kind: 'davy',
+        damage: s.davyDamage,
+        splashRadius: s.davyRadius,
+        turnRate: 2.3,
+        life: 7.5,
+      });
+      ms.ownerId = pState.id;
+      this.missiles.push(ms);
+      this.showPlayerMsg(pState, 'DAVY-RAKETE ABGEFEUERT!', 1.2);
+      return;
+    }
+
+    if (sec === 'bomber' && s.hasBomberBody) {
+      if ((p.bombCd || 0) > 0) return;
+      p.bombCd = s.bombCd;
+      const cnt = Math.max(1, Math.min(12, s.bombCount));
+      for (let i = 0; i < cnt; i++) {
+        const offFwd = (i - (cnt - 1) * 0.5) * 1.1;
+        const offSide = (i % 2 === 0 ? -0.6 : 0.6);
+        const pos = vAdd(vSub(p.pos, vMul(p.up, 1.3)), vAdd(vMul(p.fwd, offFwd), vMul(p.right, offSide)));
+        const vel = vAdd(vMul(p.fwd, p.speed * 0.85), [0, -6 - i * 0.6, 0]);
+        const b = createBomb(pState.id, pos, vel, { damage: 9.0, splashRadius: 18.0 });
+        this.bombs.push(b);
+      }
+      this.showPlayerMsg(pState, `BOMBING RUN! (${cnt}×)`, 1.0);
+    }
+  }
+
   stepPlayer(pState, dt) {
     const p = pState.plane;
+    const s = pState.rogue.stats;
     if (pState.flashTimer > 0) pState.flashTimer -= dt;
 
     if (!pState.alive) {
@@ -510,14 +797,39 @@ export class VSSimulation {
 
     if (p.shootCd > 0) p.shootCd -= dt;
     if (p.missileCd > 0) p.missileCd -= dt;
+    if (p.davyCd > 0) p.davyCd = Math.max(0, p.davyCd - dt);
+    if (p.bombCd > 0) p.bombCd = Math.max(0, p.bombCd - dt);
+    if (p.antCd > 0) p.antCd = Math.max(0, p.antCd - dt);
+    if (p.warpCd > 0) p.warpCd = Math.max(0, p.warpCd - dt);
+    if (p.timeFreezeCd > 0) p.timeFreezeCd = Math.max(0, p.timeFreezeCd - dt);
+    if (p.timeFreezeTimer > 0) p.timeFreezeTimer = Math.max(0, p.timeFreezeTimer - dt);
+    if (p.rearTurretCd > 0) p.rearTurretCd = Math.max(0, p.rearTurretCd - dt);
+    if (p.gunshipCd > 0) p.gunshipCd = Math.max(0, p.gunshipCd - dt);
+    if (p.ramCd > 0) p.ramCd = Math.max(0, p.ramCd - dt);
     if (p.flareCd > 0) p.flareCd -= dt;
     if (p.invuln > 0) p.invuln -= dt;
     if (p.dodgeInvuln > 0) p.dodgeInvuln -= dt;
     if (p.trickCd > 0) p.trickCd -= dt;
 
-    if (p.missiles < p.maxMissiles) {
+    // Passive module regenerations
+    if (s.hasConverterTank && !s.noNormalHeal && p.hp < p.maxHp) {
+      p.hp = Math.min(p.maxHp, p.hp + s.hpRegenPerSec * dt);
+    }
+    if (s.hasEnergyShield && (p.shieldHp || 0) < s.shieldMaxHp) {
+      p.shieldHp = Math.min(s.shieldMaxHp, (p.shieldHp || 0) + s.shieldRegen * dt);
+    }
+    if (s.hasHeavyCockpit && (p.heavyCharges || 0) < s.deathSaves) {
+      p.heavyRechargeTimer = (p.heavyRechargeTimer || 0) + dt;
+      if (p.heavyRechargeTimer >= s.heavyReload) {
+        p.heavyRechargeTimer = 0;
+        p.heavyCharges += 1;
+        this.showPlayerMsg(pState, 'HEAVY-COCKPIT GELADEN!', 0.9);
+      }
+    }
+
+    if (s.hasHoming && p.missiles < p.maxMissiles) {
       p.missileRecharge += dt;
-      if (p.missileRecharge >= PLAYER.MISSILE_RECHARGE_TIME) {
+      if (p.missileRecharge >= s.homingReload) {
         p.missileRecharge = 0;
         p.missiles += 1;
         this.showPlayerMsg(pState, 'RAKETE BEREIT!', 1.0);
@@ -603,12 +915,12 @@ export class VSSimulation {
         p.chaseY = p.retY;
       }
       if (inp.rollL) {
-        p.up = rotateAxis(p.up, p.fwd, 2.8 * dt);
-        p.right = rotateAxis(p.right, p.fwd, 2.8 * dt);
+        p.up = rotateAxis(p.up, p.fwd, 2.8 * s.turnRateScale * dt);
+        p.right = rotateAxis(p.right, p.fwd, 2.8 * s.turnRateScale * dt);
       }
       if (inp.rollR) {
-        p.up = rotateAxis(p.up, p.fwd, -2.8 * dt);
-        p.right = rotateAxis(p.right, p.fwd, -2.8 * dt);
+        p.up = rotateAxis(p.up, p.fwd, -2.8 * s.turnRateScale * dt);
+        p.right = rotateAxis(p.right, p.fwd, -2.8 * s.turnRateScale * dt);
       }
       if (inp.level) {
         p.fwd = vNorm([p.fwd[0], 0, p.fwd[2]]);
@@ -624,62 +936,147 @@ export class VSSimulation {
       }
     }
 
-    p.boosting = Boolean(inp.boost && !inp.brake);
+    // Booster handling (Plasma / Warp / Time — base jet has NO boost!)
+    const boostPressed = Boolean(inp.boost && !inp.brake);
+    const boostEdge = boostPressed && !pState.prevBoostBtn;
+    pState.prevBoostBtn = boostPressed;
+
+    if (boostEdge && s.hasWarpBooster && (p.warpCd || 0) <= 0) {
+      p.warpCd = s.warpCd;
+      const entryPos = vAdd(p.pos, vMul(p.fwd, 6.0));
+      const destPos = vAdd(p.pos, vMul(p.fwd, s.warpDist));
+      destPos[1] = Math.max(PLAYER.MIN_ALT + 4, Math.min(s.maxAlt, destPos[1]));
+      this.wormholes.push(createWormhole(entryPos, p.fwd, 1.35));
+      this.wormholes.push(createWormhole(destPos, p.fwd, 1.35));
+      p.pos = destPos;
+      p.dodgeInvuln = Math.max(p.dodgeInvuln, 0.85);
+      this.showPlayerMsg(pState, `WARP-SPRUNG! (+${Math.round(s.warpDist)}m)`, 1.0);
+    } else if (boostEdge && s.hasTimeBooster && (p.timeFreezeCd || 0) <= 0) {
+      p.timeFreezeCd = s.timeCd;
+      p.timeFreezeTimer = s.timeDuration;
+      this.timeFreezeOwnerId = pState.id;
+      this.timeFreezeRemaining = s.timeDuration;
+      this.showPlayerMsg(pState, `ZEITSTOPP AKTIV! (${s.timeDuration.toFixed(1)}s)`, 1.2);
+      this.pushFeed(`${pState.name} AKTIVIERT ZEITSTOPP!`, '#22c55e');
+    }
+
+    p.boosting = Boolean(boostPressed && s.hasPlasmaBooster);
     p.braking = Boolean(inp.brake && !inp.boost);
 
     if (p.trick !== 'cobra') {
-      const targetSpd = p.boosting ? PLAYER.SPEED_BOOST : p.braking ? PLAYER.SPEED_BRAKE : PLAYER.SPEED_CRUISE;
-      p.speed += (targetSpd - p.speed) * Math.min(1, 5.0 * dt);
+      const targetSpd = p.boosting ? s.boostMaxSpeed : p.braking ? s.brakeSpeed : s.cruiseSpeed;
+      const accel = p.boosting ? 5.0 * s.boostAccelScale : 5.0;
+      p.speed += (targetSpd - p.speed) * Math.min(1, accel * dt);
     }
 
-    // Weapons (Autocannon bullets with muzzle flash — in 'chase' mode fire along aircraft nose!)
+    // Weapons (2 base barrels, or 8 barrels with Gattling-reinforcement!)
     if (p.muzzleFlashTimer > 0) p.muzzleFlashTimer = Math.max(0, p.muzzleFlashTimer - dt);
     if (inp.shoot && p.shootCd <= 0) {
       const aimDir = (p.trick !== null || p.controlStyle === 'chase') ? p.fwd : this.getAimDir(pState);
       const aimTarget = vAdd(p.pos, vMul(aimDir, 90.0));
-      const boltSpeed = p.speed + 205.0;
-      for (const side of [-1.45, 1.45]) {
+      const boltSpeed = p.speed + 205.0 * s.bulletSpeedScale;
+      const offsets = s.hasGatling
+        ? [-2.9, -2.3, -1.75, -1.35, 1.35, 1.75, 2.3, 2.9]
+        : [-1.45, 1.45];
+      for (const side of offsets) {
         const muzzle = vAdd(vAdd(p.pos, vMul(p.right, side)), vMul(p.fwd, 1.85));
-        this.projectiles.push(
-          createProjectile(pState.id, muzzle, vMul(vNorm(vSub(aimTarget, muzzle)), boltSpeed), 2.1, 'player_bullet'),
-        );
+        const pr = createProjectile(pState.id, muzzle, vMul(vNorm(vSub(aimTarget, muzzle)), boltSpeed), 2.1, 'player_bullet');
+        pr.damage = s.gunDamage;
+        this.projectiles.push(pr);
       }
       p.muzzleFlashTimer = 0.075;
       p.shootCd = Math.max(0.085, PLAYER.SHOOT_CD * 0.85);
     }
 
+    // Automated Rear Turret (2-Seated-Cockpit)
+    if (s.hasTwoSeated && (p.rearTurretCd || 0) <= 0) {
+      let bestTargetPos = null;
+      let bestDist = 140.0;
+      const backDir = vMul(p.fwd, -1);
+      for (const other of this.players.values()) {
+        if (!other.alive || this.areAllies(pState.id, other.id)) continue;
+        const rel = vSub(other.plane.pos, p.pos);
+        const d = vLen(rel);
+        if (d < bestDist && d > 5 && vDot(vNorm(rel), backDir) > 0.22) {
+          bestDist = d;
+          bestTargetPos = other.plane.pos;
+        }
+      }
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        const rel = vSub(e.pos, p.pos);
+        const d = vLen(rel);
+        if (d < bestDist && d > 5 && vDot(vNorm(rel), backDir) > 0.22) {
+          bestDist = d;
+          bestTargetPos = e.pos;
+        }
+      }
+      if (bestTargetPos) {
+        p.rearTurretCd = s.rearTurretCd;
+        const turretPos = vAdd(vSub(p.pos, vMul(p.fwd, 1.8)), vMul(p.up, 0.7));
+        const dir = vNorm(vSub(bestTargetPos, turretPos));
+        const pr = createProjectile(pState.id, turretPos, vMul(dir, 170.0), 2.0, 'player_bullet');
+        pr.damage = s.rearTurretDmg;
+        this.projectiles.push(pr);
+      }
+    }
+
+    // Automated Gunship Downward AC-130 Cannons
+    if (s.hasGunship && (p.gunshipCd || 0) <= 0) {
+      let bestPos = null;
+      let bestDist = 155.0;
+      for (const other of this.players.values()) {
+        if (!other.alive || this.areAllies(pState.id, other.id)) continue;
+        if (other.plane.pos[1] >= p.pos[1] - 4.0) continue;
+        const d = vLen(vSub(other.plane.pos, p.pos));
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = other.plane.pos;
+        }
+      }
+      for (const e of this.enemies) {
+        if (!e.alive || e.pos[1] >= p.pos[1] - 4.0) continue;
+        const d = vLen(vSub(e.pos, p.pos));
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = e.pos;
+        }
+      }
+      if (bestPos) {
+        p.gunshipCd = s.gunshipCd;
+        const gunPos = vSub(p.pos, vMul(p.up, 1.2));
+        const dir = vNorm(vSub(bestPos, gunPos));
+        const pr = createProjectile(pState.id, gunPos, vMul(dir, 185.0), 2.2, 'player_bullet');
+        pr.damage = s.gunshipDmg;
+        this.projectiles.push(pr);
+      }
+    }
+
+    // Y / T button cycles installed Secondary Weapons (neutral -> homing -> ant -> davy -> bomber).
+    // Lock-On stays permanently ON whenever Radar-Cone is installed!
     if (inp.toggleLock && !pState.prevToggleLock) {
-      p.lockEnabled = !p.lockEnabled;
-      p.lockedTargetId = null;
-      p.lockTimer = 0;
-      this.showPlayerMsg(pState, p.lockEnabled ? 'ZIELERFASSUNG AN!' : 'ZIELERFASSUNG AUS', 0.9);
+      const nextSec = pState.rogue.cycleSecondary();
+      p.selectedSecondary = nextSec;
+      const meta = SECONDARY_META[nextSec] || SECONDARY_META.none;
+      this.showPlayerMsg(pState, `SEKUNDÄR: ${meta.label}`, 0.9);
     }
     pState.prevToggleLock = Boolean(inp.toggleLock);
+    p.lockEnabled = s.hasRadarCone;
+    p.selectedSecondary = pState.rogue.selectedSecondary;
 
     if (inp.missile && !pState.prevMissileBtn) {
-      if (p.missiles > 0 && p.missileCd <= 0) {
-        p.missiles -= 1;
-        p.missileCd = PLAYER.MISSILE_CD;
-        const aimDir = (p.trick !== null || p.controlStyle === 'chase') ? p.fwd : this.getAimDir(pState);
-        const launchPos = vSub(p.pos, vMul(p.up, 0.7));
-        const tgt = p.lockEnabled && p.lockTimer >= PLAYER.LOCK_TIME ? p.lockedTargetId : null;
-        const ms = createHomingMissile(launchPos, aimDir, tgt, 126.0);
-        ms.ownerId = pState.id;
-        this.missiles.push(ms);
-        this.showPlayerMsg(pState, tgt ? 'RAKETE START! (LOCK)' : 'RAKETE START!', 0.9);
-      }
+      this.fireSecondary(pState);
     }
     pState.prevMissileBtn = Boolean(inp.missile);
 
     if (inp.flare && !pState.prevFlareBtn && p.flareCd <= 0) {
-      p.flareCd = PLAYER.FLARE_CD;
+      p.flareCd = s.flareCd;
       for (const side of [-1, 1]) {
         for (let i = 0; i < 3; i++) {
           const vel = vAdd(vMul(p.fwd, p.speed * 0.35), vAdd(vMul(p.right, side * randRange(10, 22)), vMul(p.up, randRange(-14, -4))));
           this.flares.push(createFlare(vSub(p.pos, vMul(p.up, 0.8)), vel));
         }
       }
-      // Divert incoming SAMs and enemy homing missiles near player!
       const latestFlarePos = this.flares[this.flares.length - 1].pos;
       let diverted = 0;
       for (const sam of this.enemySams) {
@@ -724,28 +1121,30 @@ export class VSSimulation {
               p.fwd = rotateAxis(p.fwd, p.right, kickAng);
               p.up = rotateAxis(p.up, p.right, kickAng);
             }
-            p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - (!inp.boost ? 15 : 8.5) * dt);
+            const decel = (!inp.boost ? 15 : 8.5) / Math.max(0.5, s.driftRetentionScale);
+            p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - decel * dt);
 
+            const ag = s.driftAgilityScale * s.turnRateScale;
             const pitchIn = inp.useDirectAim
               ? (Math.abs(inp.aimY || 0) > 0.12 ? clamp(inp.aimY, -1, 1) : 0)
               : (inp.up ? 1 : 0);
             if (pitchIn !== 0) {
-              p.fwd = rotateAxis(p.fwd, p.right, -pitchIn * 2.5 * dt);
-              p.up = rotateAxis(p.up, p.right, -pitchIn * 2.5 * dt);
+              p.fwd = rotateAxis(p.fwd, p.right, -pitchIn * 2.5 * ag * dt);
+              p.up = rotateAxis(p.up, p.right, -pitchIn * 2.5 * ag * dt);
             }
 
             const yawIn = inp.useDirectAim
               ? (Math.abs(inp.aimX || 0) > 0.12 ? clamp(inp.aimX, -1, 1) : 0)
               : ((inp.right ? 1 : 0) - (inp.left ? 1 : 0));
             if (yawIn !== 0) {
-              p.fwd = rotateAxis(p.fwd, p.up, yawIn * 2.35 * dt);
-              p.right = rotateAxis(p.right, p.up, yawIn * 2.35 * dt);
+              p.fwd = rotateAxis(p.fwd, p.up, yawIn * 2.35 * ag * dt);
+              p.right = rotateAxis(p.right, p.up, yawIn * 2.35 * ag * dt);
             }
 
             const rollIn = (inp.rollL ? 1 : 0) - (inp.rollR ? 1 : 0);
             if (rollIn !== 0) {
-              p.up = rotateAxis(p.up, p.fwd, rollIn * 3.1 * dt);
-              p.right = rotateAxis(p.right, p.fwd, rollIn * 3.1 * dt);
+              p.up = rotateAxis(p.up, p.fwd, rollIn * 3.1 * ag * dt);
+              p.right = rotateAxis(p.right, p.fwd, rollIn * 3.1 * ag * dt);
             }
             orthonormalize(p);
 
@@ -759,7 +1158,7 @@ export class VSSimulation {
           const blend = 1 - Math.exp(-6.5 * dt);
           p.driftVec = vNorm(vLerp(p.driftVec, p.fwd, blend));
           p.sinkVel *= Math.exp(-7 * dt);
-          p.speed = Math.min(PLAYER.SPEED_CRUISE, p.speed + 38 * dt);
+          p.speed = Math.min(s.cruiseSpeed, p.speed + 38 * dt);
           p.pos = vAdd(p.pos, vMul(vSub(vMul(p.driftVec, p.speed), [0, p.sinkVel, 0]), dt));
           if (vDot(p.driftVec, p.fwd) > 0.96 || p.trickTimer > 0.55) {
             p.cobraRoll = 0;
@@ -768,7 +1167,6 @@ export class VSSimulation {
             p.trick = null;
           }
         }
-        // Keep persistent chase target circle aligned with nose during/after drift
         const df = vNorm(p.fwd);
         p.chaseDir = [...df];
         p.chaseYaw = Math.atan2(df[0], df[2]);
@@ -793,7 +1191,6 @@ export class VSSimulation {
           p.right = rotateAxis(p.trickBaseRight, p.fwd, -beta);
         }
         p.pos = vAdd(p.pos, vMul(p.fwd, p.speed * 0.72 * dt));
-        // Rotate persistent chase target circle 180° with the aircraft so it never snaps back!
         const tf = vNorm(p.fwd);
         p.chaseDir = [...tf];
         p.chaseYaw = Math.atan2(tf[0], tf[2]);
@@ -808,12 +1205,13 @@ export class VSSimulation {
       }
       orthonormalize(p);
     } else {
+      const tr = s.turnRateScale;
       if (p.controlStyle === 'chase') {
         const desiredDir = p.chaseDir ? vNorm(p.chaseDir) : [...p.fwd];
         const localX = vDot(desiredDir, p.right);
         const localY = vDot(desiredDir, p.up);
-        const pr = clamp(localY * 5.8, -3.5, 3.5);
-        const yr = clamp(localX * 4.4, -2.7, 2.7);
+        const pr = clamp(localY * 5.8 * tr, -3.5 * tr, 3.5 * tr);
+        const yr = clamp(localX * 4.4 * tr, -2.7 * tr, 2.7 * tr);
         p.fwd = rotateAxis(p.fwd, p.right, -pr * dt);
         p.up = rotateAxis(p.up, p.right, -pr * dt);
         p.fwd = rotateAxis(p.fwd, p.up, yr * dt);
@@ -829,10 +1227,10 @@ export class VSSimulation {
         const aimDir = this.getAimDir(pState);
         const localX = vDot(aimDir, p.right);
         const localY = vDot(aimDir, p.up);
-        p.fwd = rotateAxis(p.fwd, p.right, -localY * 4.8 * dt);
-        p.up = rotateAxis(p.up, p.right, -localY * 4.8 * dt);
-        p.fwd = rotateAxis(p.fwd, p.up, localX * 3.8 * dt);
-        p.right = rotateAxis(p.right, p.up, localX * 3.8 * dt);
+        p.fwd = rotateAxis(p.fwd, p.right, -localY * 4.8 * tr * dt);
+        p.up = rotateAxis(p.up, p.right, -localY * 4.8 * tr * dt);
+        p.fwd = rotateAxis(p.fwd, p.up, localX * 3.8 * tr * dt);
+        p.right = rotateAxis(p.right, p.up, localX * 3.8 * tr * dt);
         if (!inp.rollL && !inp.rollR && Math.abs(p.retY) <= 0.25 && Math.abs(p.fwd[1]) < 0.88) {
           const horizR = vNorm(vCross([0, 1, 0], p.fwd));
           const horizU = vCross(p.fwd, horizR);
@@ -863,7 +1261,36 @@ export class VSSimulation {
     if (desiredCam[1] < CAMERA.MIN_Y) desiredCam[1] = CAMERA.MIN_Y;
     pState.camPos = desiredCam;
 
-    // Solid island collision (swept check so fast jets cannot tunnel through peaks; sea stays safe!)
+    // Bulletpoint-Cone ramming check against enemy players & AI
+    if (s.hasBulletpoint && (p.ramCd || 0) <= 0) {
+      for (const other of this.players.values()) {
+        if (!other.alive || this.areAllies(pState.id, other.id)) continue;
+        if (vLen(vSub(other.plane.pos, p.pos)) < 6.0) {
+          p.ramCd = 0.85;
+          this.damagePlayer(other, pState.id, s.ramDamage, 'RAMM-SPITZE');
+          this.spawnExplosion(other.plane.pos, 1.5);
+          const selfDmg = Math.max(0, Math.round((1.5 * (1.0 - s.ramSelfReduce)) * 10) / 10);
+          if (selfDmg > 0.05) this.damagePlayer(pState, null, selfDmg, 'RAMM-RÜCKSTOSS');
+          this.showPlayerMsg(pState, `RAMM-TREFFER! (${s.ramDamage} DMG)`, 0.9);
+          break;
+        }
+      }
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        if (vLen(vSub(e.pos, p.pos)) < 6.5) {
+          p.ramCd = 0.7;
+          e.hp -= s.ramDamage;
+          if (e.hp <= 0) {
+            e.alive = false;
+            this.spawnExplosion(e.pos, 1.6);
+            pState.score += e.points;
+          }
+          break;
+        }
+      }
+    }
+
+    // Solid island collision
     const prevX = p.pos[0] - p.fwd[0] * p.speed * dt;
     const prevY = p.pos[1] - p.fwd[1] * p.speed * dt;
     const prevZ = p.pos[2] - p.fwd[2] * p.speed * dt;
@@ -881,11 +1308,17 @@ export class VSSimulation {
     if (islandHit) {
       p.invuln = 0;
       p.dodgeInvuln = 0;
-      this.damagePlayer(pState, null, 999, 'INSEL-KOLLISION');
+      this.damagePlayer(pState, null, 999, 'INSEL-KOLLISION', { ignoreInvuln: true });
+      if (pState.alive) {
+        // Heavy-Cockpit saved the player from island impact: bounce safely upward!
+        p.pos[1] += 18.0;
+        p.fwd = vNorm([p.fwd[0], Math.max(0.35, Math.abs(p.fwd[1])), p.fwd[2]]);
+        orthonormalize(p);
+      }
       return;
     }
 
-    // Soft ocean floor & altitude ceiling
+    // Soft ocean floor & altitude ceiling (Starship-thruster removes ceiling!)
     if (p.pos[1] < PLAYER.MIN_ALT) {
       p.pos[1] = PLAYER.MIN_ALT;
       p.sinkVel = 0;
@@ -900,18 +1333,17 @@ export class VSSimulation {
           if (p.chaseY < 0) p.chaseY = 0;
         }
       }
-    } else if (p.pos[1] > PLAYER.MAX_ALT) {
-      p.pos[1] = PLAYER.MAX_ALT;
+    } else if (Number.isFinite(s.maxAlt) && p.pos[1] > s.maxAlt) {
+      p.pos[1] = s.maxAlt;
     }
 
-    // Soft arena boundary turn-back (guides chase target circle itself so nose & circle NEVER fight!)
+    // Soft arena boundary turn-back
     const horizDist = Math.hypot(p.pos[0], p.pos[2]);
     if (horizDist > 340.0) {
       const toCenter = vNorm([-p.pos[0], 0, -p.pos[2]]);
       if (p.controlStyle === 'chase' && p.chaseDir) {
         let targetDir = toCenter;
         if (vDot(p.chaseDir, toCenter) < -0.92) {
-          // Perpendicular nudge so straight-out flyers never deadlock at 180° opposite center
           targetDir = vNorm([toCenter[2], 0, -toCenter[0]]);
         }
         const turnK = 1.0 - Math.exp(-2.6 * dt);
@@ -930,16 +1362,18 @@ export class VSSimulation {
       this.showPlayerMsg(pState, 'ARENA-GRENZE — ZURÜCK!', 0.6);
     }
 
-    // Lock-On (targets enemy players AND optional AI enemies — uses nose vector in chase mode!)
-    if (p.lockEnabled) {
+    // Lock-On (permanently ON with Radar-Cone; respects enemy Stealth-thruster detection radius!)
+    if (s.hasRadarCone) {
       const aimDir = p.controlStyle === 'chase' ? p.fwd : this.getAimDir(pState);
+      const maxLockDist = Math.max(PLAYER.LOCK_MAX_DIST, s.lockRange || 240);
       let bestId = null;
       let bestDot = PLAYER.LOCK_MIN_DOT;
       for (const other of this.players.values()) {
         if (!other.alive || this.areAllies(pState.id, other.id)) continue;
         const rel = vSub(other.plane.pos, p.pos);
         const d = vLen(rel);
-        if (d > PLAYER.LOCK_MIN_DIST && d < PLAYER.LOCK_MAX_DIST) {
+        const effectiveMax = Math.min(maxLockDist, other.rogue.stats.stealthDist || 9999);
+        if (d > PLAYER.LOCK_MIN_DIST && d < effectiveMax) {
           const dv = vDot(vNorm(rel), aimDir);
           if (dv > bestDot) {
             bestDot = dv;
@@ -951,7 +1385,7 @@ export class VSSimulation {
         if (!e.alive) continue;
         const rel = vSub(e.pos, p.pos);
         const d = vLen(rel);
-        if (d > PLAYER.LOCK_MIN_DIST && d < PLAYER.LOCK_MAX_DIST) {
+        if (d > PLAYER.LOCK_MIN_DIST && d < maxLockDist) {
           const dv = vDot(vNorm(rel), aimDir);
           if (dv > bestDot) {
             bestDot = dv;
@@ -979,16 +1413,28 @@ export class VSSimulation {
     this.timeElapsed += dt;
     this.matchTime += dt;
 
+    // Manage global VS Time-Booster freeze (freezes everyone EXCEPT activator + activator's attacks!)
+    if (this.timeFreezeOwnerId !== null) {
+      this.timeFreezeRemaining -= dt;
+      if (this.timeFreezeRemaining <= 0 || !this.players.has(this.timeFreezeOwnerId)) {
+        this.timeFreezeOwnerId = null;
+        this.timeFreezeRemaining = 0;
+      }
+    }
+    const freezeOwner = this.timeFreezeOwnerId;
+    const worldDt = freezeOwner !== null ? 0 : dt;
+
     for (const f of this.killfeed) f.ttl -= dt;
     this.killfeed = this.killfeed.filter((f) => f.ttl > 0);
 
     for (const ps of this.players.values()) {
-      this.stepPlayer(ps, dt);
+      const pDt = (freezeOwner !== null && ps.id !== freezeOwner) ? 0 : dt;
+      if (pDt > 0) this.stepPlayer(ps, pDt);
     }
 
-    // Optional AI jets & SAMs
-    if (this.rules.aiEnabled) {
-      this.spawnTimer -= dt;
+    // Optional AI jets & SAMs (frozen during Time-Booster!)
+    if (worldDt > 0 && this.rules.aiEnabled) {
+      this.spawnTimer -= worldDt;
       const airCount = this.enemies.filter((e) => e.kind === 'fighter' || e.kind === 'ace').length;
       if (this.spawnTimer <= 0 && airCount < 4) {
         this.spawnAI();
@@ -997,56 +1443,60 @@ export class VSSimulation {
     }
 
     const livingPlayers = Array.from(this.players.values()).filter((p) => p.alive);
-    for (const e of this.enemies) {
-      if (!e.alive) continue;
-      e.age += dt;
-      e.shootTimer -= dt;
-      if (e.hitFlash > 0) e.hitFlash -= dt;
+    if (worldDt > 0) {
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        e.age += worldDt;
+        e.shootTimer -= worldDt;
+        if (e.hitFlash > 0) e.hitFlash -= worldDt;
 
-      let target = null;
-      let minDist = Infinity;
-      for (const lp of livingPlayers) {
-        const d = vLen(vSub(lp.plane.pos, e.pos));
-        if (d < minDist) {
-          minDist = d;
-          target = lp;
+        let target = null;
+        let minDist = Infinity;
+        for (const lp of livingPlayers) {
+          const d = vLen(vSub(lp.plane.pos, e.pos));
+          if (d <= (lp.rogue.stats.stealthDist || 9999) && d < minDist) {
+            minDist = d;
+            target = lp;
+          }
         }
-      }
-      if (!target) continue;
+        if (!target) continue;
 
-      if (e.kind === 'fighter' || e.kind === 'ace') {
-        const tDir = vNorm(vSub(target.plane.pos, e.pos));
-        e.fwd = vNorm(vLerp(e.fwd, tDir, Math.min(1, (e.kind === 'ace' ? 1.5 : 1.0) * dt)));
-        orthonormalize(e);
-        e.pos = vAdd(e.pos, vMul(e.fwd, e.speed * dt));
-        if (e.pos[1] < 10) e.pos[1] = 10;
-        if (e.shootTimer <= 0 && minDist < 140 && vDot(e.fwd, tDir) >= 0.93) {
-          e.shootTimer = 2.6 + Math.random() * 1.2;
-          const firePos = vAdd(e.pos, vMul(e.fwd, 2.8));
-          this.projectiles.push(createProjectile('ai', firePos, vMul(tDir, 76), 2.8, 'enemy_plane'));
-        }
-      } else if (e.kind === 'sam') {
-        if (e.shootTimer <= 0 && minDist > ENEMIES.SAM_MIN_RANGE && minDist < ENEMIES.SAM_MAX_RANGE && this.enemySams.length < 4) {
-          e.shootTimer = 4.6;
-          const lp = [e.pos[0], e.pos[1] + 2.5, e.pos[2]];
-          const dir = vNorm(vAdd(vNorm(vSub(target.plane.pos, lp)), [0, 0.45, 0]));
-          const sam = createEnemySAM(lp, dir);
-          sam.targetId = target.id;
-          this.enemySams.push(sam);
+        if (e.kind === 'fighter' || e.kind === 'ace') {
+          const tDir = vNorm(vSub(target.plane.pos, e.pos));
+          e.fwd = vNorm(vLerp(e.fwd, tDir, Math.min(1, (e.kind === 'ace' ? 1.5 : 1.0) * worldDt)));
+          orthonormalize(e);
+          e.pos = vAdd(e.pos, vMul(e.fwd, e.speed * worldDt));
+          if (e.pos[1] < 10) e.pos[1] = 10;
+          if (e.shootTimer <= 0 && minDist < 140 && vDot(e.fwd, tDir) >= 0.93) {
+            e.shootTimer = 2.6 + Math.random() * 1.2;
+            const firePos = vAdd(e.pos, vMul(e.fwd, 2.8));
+            this.projectiles.push(createProjectile('ai', firePos, vMul(tDir, 76), 2.8, 'enemy_plane'));
+          }
+        } else if (e.kind === 'sam') {
+          if (e.shootTimer <= 0 && minDist > ENEMIES.SAM_MIN_RANGE && minDist < ENEMIES.SAM_MAX_RANGE && this.enemySams.length < 4) {
+            e.shootTimer = 4.6;
+            const lp = [e.pos[0], e.pos[1] + 2.5, e.pos[2]];
+            const dir = vNorm(vAdd(vNorm(vSub(target.plane.pos, lp)), [0, 0.45, 0]));
+            const sam = createEnemySAM(lp, dir);
+            sam.targetId = target.id;
+            this.enemySams.push(sam);
+          }
         }
       }
     }
 
-    // Projectiles
+    // Projectiles (only activator's projectiles move during Time-Booster!)
     for (const pr of this.projectiles) {
       if (!pr.alive) continue;
-      pr.life -= dt;
+      const prDt = (freezeOwner !== null && pr.owner !== freezeOwner) ? 0 : dt;
+      if (prDt <= 0) continue;
+      pr.life -= prDt;
       if (pr.life <= 0) {
         pr.alive = false;
         continue;
       }
       pr.prevPos = [...pr.pos];
-      pr.pos = vAdd(pr.pos, vMul(pr.vel, dt));
+      pr.pos = vAdd(pr.pos, vMul(pr.vel, prDt));
       if (pr.pos[1] <= 0.2) {
         pr.alive = false;
         continue;
@@ -1060,8 +1510,10 @@ export class VSSimulation {
           if (ps.plane.dodgeInvuln > 0) {
             this.showPlayerMsg(ps, 'AUSGEWICHEN!', 0.6);
           } else {
-            this.damagePlayer(ps, pr.owner, 1, 'LASER');
-            this.spawnExplosion(pr.pos, 0.6, 0.45);
+            const crit = this.computeCritMultiplier(pr.owner, 'player', ps.plane, ps.weakspot, pr.prevPos, pr.pos);
+            const dmg = Math.round((pr.damage || 1) * crit * 10) / 10;
+            this.damagePlayer(ps, pr.owner, dmg, crit > 1 ? 'CRIT-KANONE' : 'KANONE');
+            this.spawnExplosion(pr.pos, crit > 1 ? 1.1 : 0.6, 0.45);
           }
           break;
         }
@@ -1073,93 +1525,146 @@ export class VSSimulation {
         if (!e.alive) continue;
         if (distPointToSegment(e.pos, pr.prevPos, pr.pos) < 5.0) {
           pr.alive = false;
-          e.hp -= 1;
+          const crit = this.computeCritMultiplier(pr.owner, e.kind, e, e.weakspot, pr.prevPos, pr.pos);
+          e.hp -= (pr.damage || 1) * crit;
           e.hitFlash = 0.1;
           if (e.hp <= 0) {
             e.alive = false;
             this.spawnExplosion(e.pos, 1.4);
             const atk = this.players.get(pr.owner);
-            if (atk) atk.score += e.points;
+            if (atk) {
+              atk.score += e.points;
+              if (atk.rogue.stats.hasCollectorTank && atk.alive && !atk.rogue.stats.noNormalHeal) {
+                atk.plane.hp = Math.min(atk.plane.maxHp, atk.plane.hp + atk.rogue.stats.hpPerKill);
+              }
+            }
           }
           break;
         }
       }
     }
 
-    // Homing missiles
+    // Homing / Ant / Davy missiles
     for (const m of this.missiles) {
       if (!m.alive) continue;
-      m.life -= dt;
+      const mDt = (freezeOwner !== null && m.ownerId !== freezeOwner) ? 0 : dt;
+      if (mDt <= 0) continue;
+      m.life -= mDt;
       if (m.life <= 0) {
         m.alive = false;
-        this.spawnExplosion(m.pos, 1.4);
+        if (m.splashRadius > 0) this.detonateSplash(m.ownerId, m.pos, m.splashRadius, m.damage || 12, 'DAVY');
+        else this.spawnExplosion(m.pos, 1.4);
         continue;
       }
       const cand = this.findLockCandidate(m.ownerId, m.targetId);
       if (cand) {
-        m.fwd = vNorm(vLerp(m.fwd, vNorm(vSub(cand.pos, m.pos)), Math.min(1, 4.4 * dt)));
+        m.fwd = vNorm(vLerp(m.fwd, vNorm(vSub(cand.pos, m.pos)), Math.min(1, (m.turnRate || 4.4) * mDt)));
       }
       m.prevPos = [...m.pos];
-      m.pos = vAdd(m.pos, vMul(m.fwd, m.speed * dt));
+      m.pos = vAdd(m.pos, vMul(m.fwd, m.speed * mDt));
       if (m.pos[1] <= 0.2) {
         m.alive = false;
-        this.spawnExplosion(m.pos, 1.8);
+        if (m.splashRadius > 0) this.detonateSplash(m.ownerId, m.pos, m.splashRadius, m.damage || 12, 'DAVY');
+        else this.spawnExplosion(m.pos, 1.8);
         continue;
       }
 
+      const hitR = m.kind === 'davy' ? 6.5 : 4.5;
       for (const ps of livingPlayers) {
         if (ps.id === m.ownerId || this.areAllies(m.ownerId, ps.id)) continue;
-        if (distPointToSegment(ps.plane.pos, m.prevPos, m.pos) < 4.5) {
+        if (distPointToSegment(ps.plane.pos, m.prevPos, m.pos) < hitR) {
           m.alive = false;
-          this.spawnExplosion(ps.plane.pos, 2.0);
-          if (ps.plane.dodgeInvuln > 0) this.showPlayerMsg(ps, 'RAKETE AUSGEWICHEN!', 0.8);
-          else this.damagePlayer(ps, m.ownerId, 3, 'RAKETE');
+          if (m.splashRadius > 0) {
+            this.detonateSplash(m.ownerId, m.pos, m.splashRadius, m.damage || 18, 'DAVY');
+          } else {
+            this.spawnExplosion(ps.plane.pos, m.kind === 'ant' ? 1.1 : 2.0);
+            if (ps.plane.dodgeInvuln > 0) this.showPlayerMsg(ps, 'RAKETE AUSGEWICHEN!', 0.8);
+            else this.damagePlayer(ps, m.ownerId, m.damage || 3, m.kind === 'ant' ? 'ANT-SCHWARM' : 'RAKETE');
+          }
           break;
         }
       }
       if (!m.alive) continue;
       for (const e of this.enemies) {
         if (!e.alive) continue;
-        if (distPointToSegment(e.pos, m.prevPos, m.pos) < 5.2) {
+        if (distPointToSegment(e.pos, m.prevPos, m.pos) < hitR + 0.8) {
           m.alive = false;
-          e.alive = false;
-          this.spawnExplosion(e.pos, 1.8);
+          if (m.splashRadius > 0) {
+            this.detonateSplash(m.ownerId, m.pos, m.splashRadius, m.damage || 18, 'DAVY');
+          } else {
+            e.hp -= (m.damage || 10);
+            if (e.hp <= 0) {
+              e.alive = false;
+              this.spawnExplosion(e.pos, 1.8);
+            }
+          }
           break;
         }
       }
     }
 
-    // Enemy SAMs
-    for (const sam of this.enemySams) {
-      if (!sam.alive) continue;
-      sam.life -= dt;
-      if (sam.life <= 0) {
-        sam.alive = false;
-        this.spawnExplosion(sam.pos, 1.0);
-        continue;
+    // Bomber-Body gravity bombs
+    for (const b of this.bombs) {
+      if (!b.alive) continue;
+      const bDt = (freezeOwner !== null && b.owner !== freezeOwner) ? 0 : dt;
+      if (bDt <= 0) continue;
+      b.life -= bDt;
+      b.vel[1] -= 32.0 * bDt;
+      b.pos = vAdd(b.pos, vMul(b.vel, bDt));
+      const gY = getIslandGroundHeight(b.pos[0], b.pos[2]) ?? 0;
+      let hit = b.life <= 0 || b.pos[1] <= gY + 0.6;
+      if (!hit) {
+        for (const ps of livingPlayers) {
+          if (ps.id === b.owner || this.areAllies(b.owner, ps.id)) continue;
+          if (vLen(vSub(ps.plane.pos, b.pos)) < 6.0) {
+            hit = true;
+            break;
+          }
+        }
       }
-      if (sam.distracted) {
-        sam.distractTimer -= dt;
-        if (sam.flarePos) sam.fwd = vNorm(vLerp(sam.fwd, vNorm(vSub(sam.flarePos, sam.pos)), Math.min(1, 5 * dt)));
-        if (sam.distractTimer <= 0) {
+      if (hit) {
+        b.alive = false;
+        this.detonateSplash(b.owner, b.pos, b.splashRadius || 18.0, b.damage || 9.0, 'BOMBE');
+      }
+    }
+
+    // Wormholes decay
+    for (const wh of this.wormholes) wh.life -= dt;
+    this.wormholes = this.wormholes.filter((wh) => wh.life > 0);
+
+    // Enemy SAMs (frozen during Time-Booster!)
+    if (worldDt > 0) {
+      for (const sam of this.enemySams) {
+        if (!sam.alive) continue;
+        sam.life -= worldDt;
+        if (sam.life <= 0) {
           sam.alive = false;
-          this.spawnExplosion(sam.pos, 1.1);
+          this.spawnExplosion(sam.pos, 1.0);
           continue;
         }
-      } else {
-        const tgt = this.players.get(sam.targetId);
-        if (tgt && tgt.alive) {
-          sam.fwd = vNorm(vLerp(sam.fwd, vNorm(vSub(tgt.plane.pos, sam.pos)), Math.min(1, 2.3 * dt)));
-        }
-      }
-      sam.pos = vAdd(sam.pos, vMul(sam.fwd, sam.speed * dt));
-      if (!sam.distracted) {
-        for (const ps of livingPlayers) {
-          if (vLen(vSub(sam.pos, ps.plane.pos)) < 3.8) {
+        if (sam.distracted) {
+          sam.distractTimer -= worldDt;
+          if (sam.flarePos) sam.fwd = vNorm(vLerp(sam.fwd, vNorm(vSub(sam.flarePos, sam.pos)), Math.min(1, 5 * worldDt)));
+          if (sam.distractTimer <= 0) {
             sam.alive = false;
-            this.spawnExplosion(ps.plane.pos, 1.5);
-            this.damagePlayer(ps, 'sam', 2, 'SAM');
-            break;
+            this.spawnExplosion(sam.pos, 1.1);
+            continue;
+          }
+        } else {
+          const tgt = this.players.get(sam.targetId);
+          if (tgt && tgt.alive) {
+            sam.fwd = vNorm(vLerp(sam.fwd, vNorm(vSub(tgt.plane.pos, sam.pos)), Math.min(1, 2.3 * worldDt)));
+          }
+        }
+        sam.pos = vAdd(sam.pos, vMul(sam.fwd, sam.speed * worldDt));
+        if (!sam.distracted) {
+          for (const ps of livingPlayers) {
+            if (vLen(vSub(sam.pos, ps.plane.pos)) < 3.8) {
+              sam.alive = false;
+              this.spawnExplosion(ps.plane.pos, 1.5);
+              this.damagePlayer(ps, 'sam', 2, 'SAM');
+              break;
+            }
           }
         }
       }
@@ -1185,6 +1690,7 @@ export class VSSimulation {
     this.enemies = this.enemies.filter((e) => e.alive);
     this.projectiles = this.projectiles.filter((p) => p.alive);
     this.missiles = this.missiles.filter((m) => m.alive);
+    this.bombs = this.bombs.filter((b) => b.alive);
     this.enemySams = this.enemySams.filter((s) => s.alive);
 
     this.checkWinConditions();
@@ -1198,47 +1704,64 @@ export class VSSimulation {
       teamScore: this.teamScore,
       matchOver: this.matchOver,
       winner: this.winner,
+      timeFrozenBy: this.timeFreezeOwnerId,
       killfeed: this.killfeed.map((k) => ({ id: k.id, text: k.text, color: k.color })),
-      players: Array.from(this.players.values()).map((ps) => ({
-        id: ps.id,
-        name: ps.name,
-        team: ps.team,
-        color: ps.color,
-        kills: ps.kills,
-        deaths: ps.deaths,
-        score: ps.score,
-        alive: ps.alive,
-        respawnTimer: r2(ps.respawnTimer),
-        flashMsg: ps.flashTimer > 0 ? ps.flashMsg : '',
-        pos: rv(ps.plane.pos),
-        fwd: rv3(ps.plane.fwd),
-        right: rv3(ps.plane.right),
-        up: rv3(ps.plane.up),
-        speed: r2(ps.plane.speed),
-        hp: ps.plane.hp,
-        maxHp: ps.plane.maxHp,
-        missiles: ps.plane.missiles,
-        missileRecharge: r2(ps.plane.missileRecharge),
-        flareCd: r2(ps.plane.flareCd),
-        invuln: r2(ps.plane.invuln),
-        dodgeInvuln: r2(ps.plane.dodgeInvuln),
-        boosting: ps.plane.boosting,
-        muzzleFlashTimer: r2(ps.plane.muzzleFlashTimer || 0),
-        lockEnabled: ps.plane.lockEnabled,
-        lockedTargetId: ps.plane.lockedTargetId,
-        lockTimer: r2(ps.plane.lockTimer),
-        retX: r3(ps.plane.retX),
-        retY: r3(ps.plane.retY),
-        chaseX: r3(ps.plane.chaseX || ps.plane.retX),
-        chaseY: r3(ps.plane.chaseY || ps.plane.retY),
-        chaseDir: rv3(ps.plane.chaseDir || ps.plane.fwd),
-        controlStyle: ps.plane.controlStyle || 'classic',
-        trick: ps.plane.trick,
-        camPos: rv(ps.camPos),
-        camFwd: rv3(ps.camFwd),
-        camUp: rv3(ps.camUp),
-        camRight: rv3(ps.camRight),
-      })),
+      players: Array.from(this.players.values()).map((ps) => {
+        const s = ps.rogue.stats;
+        return {
+          id: ps.id,
+          name: ps.name,
+          team: ps.team,
+          color: ps.color,
+          kills: ps.kills,
+          deaths: ps.deaths,
+          score: ps.score,
+          alive: ps.alive,
+          respawnTimer: r2(ps.respawnTimer),
+          flashMsg: ps.flashTimer > 0 ? ps.flashMsg : '',
+          loadout: ps.rogue.loadout,
+          weakspot: ps.weakspot,
+          weakspotTier: s.weakspotTier,
+          radarRange: s.radarRange,
+          pos: rv(ps.plane.pos),
+          fwd: rv3(ps.plane.fwd),
+          right: rv3(ps.plane.right),
+          up: rv3(ps.plane.up),
+          speed: r2(ps.plane.speed),
+          hp: r2(ps.plane.hp),
+          maxHp: ps.plane.maxHp,
+          shieldHp: r2(ps.plane.shieldHp || 0),
+          shieldMaxHp: r2(ps.plane.shieldMaxHp || 0),
+          heavyCharges: ps.plane.heavyCharges || 0,
+          selectedSecondary: ps.plane.selectedSecondary || 'none',
+          missiles: ps.plane.missiles,
+          maxMissiles: ps.plane.maxMissiles,
+          missileRecharge: r2(ps.plane.missileRecharge),
+          davyCd: r2(ps.plane.davyCd || 0),
+          bombCd: r2(ps.plane.bombCd || 0),
+          antCd: r2(ps.plane.antCd || 0),
+          timeFreezeTimer: r2(ps.plane.timeFreezeTimer || 0),
+          flareCd: r2(ps.plane.flareCd),
+          invuln: r2(ps.plane.invuln),
+          dodgeInvuln: r2(ps.plane.dodgeInvuln),
+          boosting: ps.plane.boosting,
+          muzzleFlashTimer: r2(ps.plane.muzzleFlashTimer || 0),
+          lockEnabled: ps.plane.lockEnabled,
+          lockedTargetId: ps.plane.lockedTargetId,
+          lockTimer: r2(ps.plane.lockTimer),
+          retX: r3(ps.plane.retX),
+          retY: r3(ps.plane.retY),
+          chaseX: r3(ps.plane.chaseX || ps.plane.retX),
+          chaseY: r3(ps.plane.chaseY || ps.plane.retY),
+          chaseDir: rv3(ps.plane.chaseDir || ps.plane.fwd),
+          controlStyle: ps.plane.controlStyle || 'classic',
+          trick: ps.plane.trick,
+          camPos: rv(ps.camPos),
+          camFwd: rv3(ps.camFwd),
+          camUp: rv3(ps.camUp),
+          camRight: rv3(ps.camRight),
+        };
+      }),
       enemies: this.enemies.map((e) => ({
         id: e.id,
         kind: e.kind,
@@ -1248,6 +1771,7 @@ export class VSSimulation {
         up: rv(e.up),
         speed: r2(e.speed),
         hitFlash: r2(e.hitFlash),
+        weakspot: e.weakspot || null,
       })),
       projectiles: this.projectiles.map((pr) => ({
         id: pr.id,
@@ -1259,8 +1783,21 @@ export class VSSimulation {
       missiles: this.missiles.map((m) => ({
         id: m.id,
         ownerId: m.ownerId,
+        kind: m.kind || 'homing',
         pos: rv(m.pos),
         fwd: rv(m.fwd),
+      })),
+      bombs: this.bombs.map((b) => ({
+        id: b.id,
+        pos: rv(b.pos),
+        vel: rv(b.vel),
+      })),
+      wormholes: this.wormholes.map((wh) => ({
+        id: wh.id,
+        pos: rv(wh.pos),
+        fwd: rv3(wh.fwd),
+        life: r2(wh.life),
+        maxLife: r2(wh.maxLife),
       })),
       enemySams: this.enemySams.map((s) => ({
         id: s.id,

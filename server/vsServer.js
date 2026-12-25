@@ -304,6 +304,7 @@ export class HyperFlightVSServer {
       team: this.pickBalancedTeam(),
       color: JET_PALETTE[(id - 1) % JET_PALETTE.length],
       isHost,
+      loadoutConfig: null,
     };
     this.clients.set(id, client);
 
@@ -320,7 +321,7 @@ export class HyperFlightVSServer {
     }));
 
     if (this.phase === 'playing') {
-      this.sim.addPlayer(id, client.name, client.team, client.color);
+      this.sim.addPlayer(id, client.name, client.team, client.color, client.loadoutConfig);
       ws.send(JSON.stringify({ type: 'match_started', rules: this.rules }));
     }
     this.broadcastLobby();
@@ -374,6 +375,14 @@ export class HyperFlightVSServer {
       return;
     }
 
+    if (msg.type === 'loadout' && msg.config && typeof msg.config === 'object') {
+      client.loadoutConfig = msg.config;
+      if (this.phase === 'playing') {
+        this.sim.setPlayerLoadout(client.id, client.loadoutConfig);
+      }
+      return;
+    }
+
     if (msg.type === 'set_rules' && client.isHost) {
       this.rules = { ...this.rules, ...(msg.rules || {}) };
       this.sim.setRules(this.rules);
@@ -401,7 +410,7 @@ export class HyperFlightVSServer {
   startMatch() {
     this.sim = new VSSimulation(this.rules);
     for (const c of this.clients.values()) {
-      this.sim.addPlayer(c.id, c.name, c.team, c.color);
+      this.sim.addPlayer(c.id, c.name, c.team, c.color, c.loadoutConfig);
     }
     this.sim.resetMatch();
     this.phase = 'playing';

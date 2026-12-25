@@ -163,6 +163,10 @@ export class VSClient {
     this.send({ type: 'profile', ...profile });
   }
 
+  sendLoadout(config) {
+    this.send({ type: 'loadout', config });
+  }
+
   setRules(rules) {
     this.send({ type: 'set_rules', rules });
   }

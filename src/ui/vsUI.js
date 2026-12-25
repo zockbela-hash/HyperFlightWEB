@@ -3,8 +3,12 @@
 
 import qrcode from 'qrcode-generator';
 import { vLen, vSub } from '../core/math3d.js';
+import { PARTS_BY_SLOT, PARTS_CATALOG, SLOT_META, SLOT_ORDER } from '../core/rogueliteCatalog.js';
 import { isPrivateLanHost } from '../net/joinCode.js';
+import { RogueliteState } from '../sim/rogueliteState.js';
 import { JET_PALETTE } from '../sim/vsSimulation.js';
+
+const VS_LOADOUT_STORAGE_KEY = 'hyperflightweb_vs_loadout_v1';
 
 function makeQrDataUrl(text) {
   try {
@@ -18,10 +22,11 @@ function makeQrDataUrl(text) {
 }
 
 export class VSUI {
-  constructor(vsClient, { onMatchStart, onLeaveVS }) {
+  constructor(vsClient, { onMatchStart, onLeaveVS, onOpenWorkshop } = {}) {
     this.client = vsClient;
     this.onMatchStart = onMatchStart;
     this.onLeaveVS = onLeaveVS;
+    this.onOpenWorkshop = onOpenWorkshop;
 
     this.$ = (id) => document.getElementById(id);
     this.desktop = window.hyperflightDesktop || null;
@@ -65,8 +70,11 @@ export class VSUI {
     this.elRuleKills = this.$('vs-rule-kills');
     this.elRuleTime = this.$('vs-rule-time');
     this.elRuleRespawn = this.$('vs-rule-respawn');
+    this.elRuleMaxCap = this.$('vs-rule-maxcap');
     this.elRuleAi = this.$('vs-rule-ai');
     this.elRuleSams = this.$('vs-rule-sams');
+    this.elLoadoutList = this.$('vs-loadout-list');
+    this.elWorkshopBtn = this.$('vs-btn-workshop');
     this.elStartBtn = this.$('vs-btn-start-match');
     this.elWaitNote = this.$('vs-wait-host');
 
@@ -89,10 +97,77 @@ export class VSUI {
     this.tagNodes = new Map();
     this.isOriginLanHost = location.protocol === 'http:' && isPrivateLanHost(location.hostname);
 
+    this.currentMaxCap = 0;
+    this.vsRoguelite = new RogueliteState();
+    this.loadSavedLoadout();
+
     this.buildSwatches();
+    this.renderLoadoutList();
     this.setupBrowserHints();
     this.bindEvents();
     this.wireClient();
+  }
+
+  loadSavedLoadout() {
+    try {
+      const raw = localStorage.getItem(VS_LOADOUT_STORAGE_KEY);
+      if (raw) {
+        this.vsRoguelite.applyLoadoutConfig(JSON.parse(raw), this.currentMaxCap);
+      }
+    } catch {
+      // Ignore malformed stored loadout
+    }
+  }
+
+  saveAndSyncLoadout() {
+    if (this.currentMaxCap > 0) {
+      this.vsRoguelite.clampToCap(this.currentMaxCap);
+    }
+    const cfg = this.vsRoguelite.serializeLoadoutConfig();
+    try {
+      localStorage.setItem(VS_LOADOUT_STORAGE_KEY, JSON.stringify(cfg));
+    } catch {}
+    if (this.client.connected) {
+      this.client.sendLoadout(cfg);
+    }
+  }
+
+  renderLoadoutList() {
+    if (!this.elLoadoutList) return;
+    this.elLoadoutList.innerHTML = '';
+    for (const slot of SLOT_ORDER) {
+      const curPartId = this.vsRoguelite.loadout[slot] || '';
+      const curPart = curPartId ? PARTS_CATALOG[curPartId] : null;
+      const row = document.createElement('div');
+      row.className = 'vs-loadout-item';
+
+      const iconHtml = curPart
+        ? `<img src="${curPart.icon}" alt="${curPart.name}" class="vs-lo-icon" />`
+        : '<span class="vs-lo-icon empty">—</span>';
+      const label = document.createElement('label');
+      label.innerHTML = `<span class="vs-lo-head">${iconHtml}<span>${SLOT_META[slot].label}</span></span>`;
+
+      const sel = document.createElement('select');
+      const optNone = document.createElement('option');
+      optNone.value = '';
+      optNone.textContent = 'Basis (Standard)';
+      sel.appendChild(optNone);
+      for (const part of PARTS_BY_SLOT[slot] || []) {
+        const opt = document.createElement('option');
+        opt.value = part.id;
+        opt.textContent = part.name;
+        if (part.id === curPartId) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => {
+        this.vsRoguelite.setSlotPart(slot, sel.value || null);
+        this.saveAndSyncLoadout();
+        this.renderLoadoutList();
+      });
+      label.appendChild(sel);
+      row.appendChild(label);
+      this.elLoadoutList.appendChild(row);
+    }
   }
 
   setupBrowserHints() {
@@ -310,14 +385,35 @@ export class VSUI {
         killLimit: Number(this.elRuleKills.value),
         timeLimitSec: Number(this.elRuleTime.value),
         respawnSec: Number(this.elRuleRespawn.value),
+        maxWorkshopLevel: Number(this.elRuleMaxCap?.value || 0),
         aiEnabled: this.elRuleAi.checked,
         samsEnabled: this.elRuleSams.checked,
       });
     };
-    [this.elRuleTeam, this.elRuleMax, this.elRuleKills, this.elRuleTime, this.elRuleRespawn, this.elRuleAi, this.elRuleSams]
+    [
+      this.elRuleTeam,
+      this.elRuleMax,
+      this.elRuleKills,
+      this.elRuleTime,
+      this.elRuleRespawn,
+      this.elRuleMaxCap,
+      this.elRuleAi,
+      this.elRuleSams,
+    ]
+      .filter(Boolean)
       .forEach((el) => el.addEventListener('change', sendRules));
 
-    this.elStartBtn.addEventListener('click', () => this.client.startMatch());
+    this.elWorkshopBtn?.addEventListener('click', () => {
+      this.onOpenWorkshop?.(this.vsRoguelite, {
+        unlimited: true,
+        maxCap: this.currentMaxCap,
+      });
+    });
+
+    this.elStartBtn.addEventListener('click', () => {
+      this.saveAndSyncLoadout();
+      this.client.startMatch();
+    });
     this.$('vs-btn-leave').addEventListener('click', () => {
       this.client.disconnect();
       this.showSetupView();
@@ -326,6 +422,7 @@ export class VSUI {
 
     this.elRematchBtn.addEventListener('click', () => {
       this.vsEnd.classList.add('hidden');
+      this.saveAndSyncLoadout();
       this.client.startMatch();
     });
     this.$('vs-btn-end-lobby').addEventListener('click', () => {
@@ -377,6 +474,7 @@ export class VSUI {
       this.hideMixedBanner();
       this.setStatus('');
       this.syncVsMenuButton();
+      this.saveAndSyncLoadout();
       this.showLobbyView();
     };
     this.client.onLobby = (lobby) => {
@@ -455,10 +553,35 @@ export class VSUI {
     this.elRuleKills.value = String(r.killLimit ?? 10);
     this.elRuleTime.value = String(r.timeLimitSec ?? 180);
     this.elRuleRespawn.value = String(r.respawnSec ?? 3);
+    const nextCap = Math.max(0, Number(r.maxWorkshopLevel ?? 0));
+    if (this.elRuleMaxCap) this.elRuleMaxCap.value = String(nextCap);
     this.elRuleAi.checked = Boolean(r.aiEnabled);
     this.elRuleSams.checked = Boolean(r.samsEnabled);
 
-    [this.elRuleTeam, this.elRuleMax, this.elRuleKills, this.elRuleTime, this.elRuleRespawn, this.elRuleAi, this.elRuleSams]
+    if (nextCap !== this.currentMaxCap) {
+      this.currentMaxCap = nextCap;
+      if (this.currentMaxCap > 0) {
+        this.vsRoguelite.clampToCap(this.currentMaxCap);
+        this.saveAndSyncLoadout();
+      }
+    }
+    if (this.elWorkshopBtn) {
+      this.elWorkshopBtn.innerHTML = this.currentMaxCap > 0
+        ? `<span class="btn-led green"></span>WERKSTATT (MAX LV ${this.currentMaxCap})`
+        : '<span class="btn-led green"></span>WERKSTATT (∞ SETS)';
+    }
+
+    [
+      this.elRuleTeam,
+      this.elRuleMax,
+      this.elRuleKills,
+      this.elRuleTime,
+      this.elRuleRespawn,
+      this.elRuleMaxCap,
+      this.elRuleAi,
+      this.elRuleSams,
+    ]
+      .filter(Boolean)
       .forEach((el) => { el.disabled = !isHost; });
 
     this.elStartBtn.classList.toggle('hidden', !isHost);
