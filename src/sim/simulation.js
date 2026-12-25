@@ -1121,6 +1121,9 @@ export class GameSimulation {
     if (p.bombCd > 0) p.bombCd = Math.max(0, p.bombCd - dt);
     if (p.antCd > 0) p.antCd = Math.max(0, p.antCd - dt);
     if (p.boosterActiveFlash > 0) p.boosterActiveFlash = Math.max(0, p.boosterActiveFlash - dt);
+    if ((p.rearTurretFlash || 0) > 0) p.rearTurretFlash = Math.max(0, p.rearTurretFlash - dt);
+    if ((p.gunshipFlash || 0) > 0) p.gunshipFlash = Math.max(0, p.gunshipFlash - dt);
+    if ((p.bomberDoorTimer || 0) > 0) p.bomberDoorTimer = Math.max(0, p.bomberDoorTimer - dt);
 
     // Converter-tank passive HP regeneration
     if (st.hasConverterTank && st.hpRegenPerSec > 0 && p.hp < p.maxHp) {
@@ -1148,8 +1151,9 @@ export class GameSimulation {
       p.heavyReloadTimer = 0;
     }
 
-    // Bomber-Body sequential bomb drops
+    // Bomber-Body sequential bomb drops + animated bay doors
     if (p.bombQueue > 0) {
+      p.bomberDoorTimer = Math.max(p.bomberDoorTimer || 0, 1.15);
       p.bombDropTimer -= dt;
       if (p.bombDropTimer <= 0) {
         p.bombDropTimer = 0.14;
@@ -1161,51 +1165,69 @@ export class GameSimulation {
       }
     }
 
-    // 2-Seated-Cockpit automated rear defensive turret (targets enemy planes behind/around!)
+    // 2-Seated-Cockpit automated rear defensive turret (tracks & fires at enemy planes behind!)
     if (st.hasTwoSeated) {
       p.rearTurretCd = Math.max(0, p.rearTurretCd - dt);
-      if (p.rearTurretCd <= 0) {
-        let best = null;
-        let bestD = 125.0;
-        for (const e of this.enemies) {
-          if (!e.alive || e.crashing) continue;
-          if (e.kind !== 'fighter' && e.kind !== 'ace') continue;
-          const rel = vSub(e.pos, p.pos);
-          const d = vLen(rel);
-          if (d < bestD && vDot(vNorm(rel), p.fwd) < 0.35) {
-            bestD = d;
-            best = e;
-          }
+      let best = null;
+      let bestD = 135.0;
+      for (const e of this.enemies) {
+        if (!e.alive || e.crashing) continue;
+        if (e.kind !== 'fighter' && e.kind !== 'ace') continue;
+        const rel = vSub(e.pos, p.pos);
+        const d = vLen(rel);
+        if (d < bestD && vDot(vNorm(rel), p.fwd) < 0.35) {
+          bestD = d;
+          best = e;
         }
-        if (best) {
+      }
+      if (best) {
+        const origin = vAdd(p.pos, vAdd(vMul(p.up, 0.55), vMul(p.fwd, -0.5)));
+        const dir = vNorm(vSub(best.pos, origin));
+        // Project world aim direction into jet-local space (-Z fwd, +Z rear, +X right, +Y up)
+        const lx = vDot(dir, p.right);
+        const ly = vDot(dir, p.up);
+        const lz = -vDot(dir, p.fwd);
+        p.rearTurretHasTarget = true;
+        p.rearTurretYaw = Math.atan2(lx, Math.max(0.05, lz));
+        p.rearTurretPitch = clamp(Math.atan2(ly, Math.hypot(lx, lz)), -0.15, 1.05);
+        if (p.rearTurretCd <= 0 && bestD <= 125.0) {
           p.rearTurretCd = st.rearTurretCd;
-          const origin = vAdd(p.pos, vAdd(vMul(p.up, 0.55), vMul(p.fwd, -0.5)));
-          const dir = vNorm(vSub(best.pos, origin));
+          p.rearTurretFlash = 0.14;
           this.projectiles.push(createProjectile('player', origin, vMul(dir, 170.0), 1.6, 'player_bullet', st.rearTurretDmg));
         }
+      } else {
+        p.rearTurretHasTarget = false;
       }
     }
 
-    // Gunship AC-130 automated side howitzers + gatlings firing downward at surface/lower targets!
+    // Gunship AC-130 automated side howitzers + gatlings tracking & firing downward!
     if (st.hasGunship) {
       p.gunshipCd = Math.max(0, p.gunshipCd - dt);
-      if (p.gunshipCd <= 0) {
-        const groundTargets = [];
-        for (const e of this.enemies) {
-          if (!e.alive || e.crashing) continue;
-          if (e.pos[1] < p.pos[1] + 6.0) {
-            const d = vLen(vSub(e.pos, p.pos));
-            if (d < 165.0) groundTargets.push({ target: e, dist: d });
-          }
+      const groundTargets = [];
+      for (const e of this.enemies) {
+        if (!e.alive || e.crashing) continue;
+        if (e.pos[1] < p.pos[1] + 6.0) {
+          const d = vLen(vSub(e.pos, p.pos));
+          if (d < 165.0) groundTargets.push({ target: e, dist: d });
         }
-        if (this.boss && this.boss.alive && this.boss.pos[1] < p.pos[1] + 20.0) {
-          const d = vLen(vSub(this.boss.pos, p.pos));
-          if (d < 190.0) groundTargets.push({ target: this.boss, dist: d });
-        }
-        if (groundTargets.length > 0) {
-          groundTargets.sort((a, b) => a.dist - b.dist);
+      }
+      if (this.boss && this.boss.alive && this.boss.pos[1] < p.pos[1] + 20.0) {
+        const d = vLen(vSub(this.boss.pos, p.pos));
+        if (d < 190.0) groundTargets.push({ target: this.boss, dist: d });
+      }
+      if (groundTargets.length > 0) {
+        groundTargets.sort((a, b) => a.dist - b.dist);
+        const primary = groundTargets[0].target;
+        const rel = vNorm(vSub(primary.pos, p.pos));
+        const lx = vDot(rel, p.right);
+        const ly = vDot(rel, p.up);
+        const lz = -vDot(rel, p.fwd);
+        p.gunshipHasTarget = true;
+        p.gunshipAimLocal = [lx, ly, lz];
+
+        if (p.gunshipCd <= 0) {
           p.gunshipCd = st.gunshipCd;
-          // Fire 2 howitzer shells (left + right) & 2 rapid gatling rounds toward closest targets below!
+          p.gunshipFlash = 0.18;
           for (let i = 0; i < 4; i++) {
             const pick = groundTargets[i % groundTargets.length].target;
             const side = i % 2 === 0 ? -1.0 : 1.0;
@@ -1218,6 +1240,8 @@ export class GameSimulation {
           }
           this.events.emit('gunship_fire', { pos: p.pos });
         }
+      } else {
+        p.gunshipHasTarget = false;
       }
     }
 

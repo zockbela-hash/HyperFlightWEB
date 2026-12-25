@@ -1,5 +1,5 @@
 // Service Worker enabling full offline launch & PWA installability on iPad (GitHub Pages / HTTPS).
-const CACHE = 'hyperflightweb-v2.0.0';
+const CACHE = 'hyperflightweb-v2.0.1';
 const PRECACHE = [
   './',
   './index.html',

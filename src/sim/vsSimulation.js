@@ -765,6 +765,7 @@ export class VSSimulation {
     if (sec === 'bomber' && s.hasBomberBody) {
       if ((p.bombCd || 0) > 0) return;
       p.bombCd = s.bombCd;
+      p.bomberDoorTimer = 1.4;
       const cnt = Math.max(1, Math.min(12, s.bombCount));
       for (let i = 0; i < cnt; i++) {
         const offFwd = (i - (cnt - 1) * 0.5) * 1.1;
@@ -988,8 +989,12 @@ export class VSSimulation {
       p.shootCd = Math.max(0.085, PLAYER.SHOOT_CD * 0.85);
     }
 
-    // Automated Rear Turret (2-Seated-Cockpit)
-    if (s.hasTwoSeated && (p.rearTurretCd || 0) <= 0) {
+    // Automated Rear Turret (2-Seated-Cockpit) — continuous target tracking + firing flash
+    if ((p.rearTurretFlash || 0) > 0) p.rearTurretFlash = Math.max(0, p.rearTurretFlash - dt);
+    if ((p.gunshipFlash || 0) > 0) p.gunshipFlash = Math.max(0, p.gunshipFlash - dt);
+    if ((p.bomberDoorTimer || 0) > 0) p.bomberDoorTimer = Math.max(0, p.bomberDoorTimer - dt);
+
+    if (s.hasTwoSeated) {
       let bestTargetPos = null;
       let bestDist = 140.0;
       const backDir = vMul(p.fwd, -1);
@@ -1012,17 +1017,28 @@ export class VSSimulation {
         }
       }
       if (bestTargetPos) {
-        p.rearTurretCd = s.rearTurretCd;
         const turretPos = vAdd(vSub(p.pos, vMul(p.fwd, 1.8)), vMul(p.up, 0.7));
         const dir = vNorm(vSub(bestTargetPos, turretPos));
-        const pr = createProjectile(pState.id, turretPos, vMul(dir, 170.0), 2.0, 'player_bullet');
-        pr.damage = s.rearTurretDmg;
-        this.projectiles.push(pr);
+        const lx = vDot(dir, p.right);
+        const ly = vDot(dir, p.up);
+        const lz = -vDot(dir, p.fwd);
+        p.rearTurretHasTarget = true;
+        p.rearTurretYaw = Math.atan2(lx, Math.max(0.05, lz));
+        p.rearTurretPitch = clamp(Math.atan2(ly, Math.hypot(lx, lz)), -0.15, 1.05);
+        if ((p.rearTurretCd || 0) <= 0) {
+          p.rearTurretCd = s.rearTurretCd;
+          p.rearTurretFlash = 0.14;
+          const pr = createProjectile(pState.id, turretPos, vMul(dir, 170.0), 2.0, 'player_bullet');
+          pr.damage = s.rearTurretDmg;
+          this.projectiles.push(pr);
+        }
+      } else {
+        p.rearTurretHasTarget = false;
       }
     }
 
-    // Automated Gunship Downward AC-130 Cannons
-    if (s.hasGunship && (p.gunshipCd || 0) <= 0) {
+    // Automated Gunship Downward AC-130 Cannons — continuous tracking + firing flash
+    if (s.hasGunship) {
       let bestPos = null;
       let bestDist = 155.0;
       for (const other of this.players.values()) {
@@ -1043,12 +1059,19 @@ export class VSSimulation {
         }
       }
       if (bestPos) {
-        p.gunshipCd = s.gunshipCd;
         const gunPos = vSub(p.pos, vMul(p.up, 1.2));
         const dir = vNorm(vSub(bestPos, gunPos));
-        const pr = createProjectile(pState.id, gunPos, vMul(dir, 185.0), 2.2, 'player_bullet');
-        pr.damage = s.gunshipDmg;
-        this.projectiles.push(pr);
+        p.gunshipHasTarget = true;
+        p.gunshipAimLocal = [vDot(dir, p.right), vDot(dir, p.up), -vDot(dir, p.fwd)];
+        if ((p.gunshipCd || 0) <= 0) {
+          p.gunshipCd = s.gunshipCd;
+          p.gunshipFlash = 0.18;
+          const pr = createProjectile(pState.id, gunPos, vMul(dir, 185.0), 2.2, 'player_bullet');
+          pr.damage = s.gunshipDmg;
+          this.projectiles.push(pr);
+        }
+      } else {
+        p.gunshipHasTarget = false;
       }
     }
 
@@ -1740,6 +1763,14 @@ export class VSSimulation {
           davyCd: r2(ps.plane.davyCd || 0),
           bombCd: r2(ps.plane.bombCd || 0),
           antCd: r2(ps.plane.antCd || 0),
+          bomberDoorTimer: r2(ps.plane.bomberDoorTimer || 0),
+          rearTurretHasTarget: Boolean(ps.plane.rearTurretHasTarget),
+          rearTurretYaw: r3(ps.plane.rearTurretYaw || 0),
+          rearTurretPitch: r3(ps.plane.rearTurretPitch || 0),
+          rearTurretFlash: r2(ps.plane.rearTurretFlash || 0),
+          gunshipHasTarget: Boolean(ps.plane.gunshipHasTarget),
+          gunshipAimLocal: ps.plane.gunshipAimLocal ? rv3(ps.plane.gunshipAimLocal) : null,
+          gunshipFlash: r2(ps.plane.gunshipFlash || 0),
           timeFreezeTimer: r2(ps.plane.timeFreezeTimer || 0),
           flareCd: r2(ps.plane.flareCd),
           invuln: r2(ps.plane.invuln),

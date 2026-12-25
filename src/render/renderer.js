@@ -230,38 +230,189 @@ export class GameRenderer {
   updateModularJetFX(jetMesh, plane, time) {
     const ud = jetMesh?.userData;
     if (!ud) return;
-    // Radar-Cone rotating dish
+    const prevT = ud._lastFxTime ?? time;
+    const dt = Math.min(0.05, Math.max(0.001, time - prevT));
+    ud._lastFxTime = time;
+
+    // 1) Radar-Cone: 2-axis scanning gimbal + spin
     if (ud.radarDish) {
-      ud.radarDish.rotation.z = time * 3.8;
+      ud.radarDish.rotation.z = time * 4.2;
+      ud.radarDish.rotation.y = Math.sin(time * 2.4) * 0.16;
+      ud.radarDish.rotation.x = Math.cos(time * 1.9) * 0.12;
     }
-    // Davy-Cone nose missile hides while reloading
+
+    // 2) Davy-Cone: hide missile during reload & flare blast jaws open!
     if (ud.davyNoseMissile) {
-      ud.davyNoseMissile.visible = (plane.davyCd || 0) <= 0.4;
-    }
-    // Vektoring-thruster articulated gimbal nozzles swivel with turn input!
-    if (ud.vectoringNozzles && ud.vectoringNozzles.length > 0) {
-      const tx = Math.max(-1, Math.min(1, plane.turnInputX || 0));
-      const ty = Math.max(-1, Math.min(1, plane.turnInputY || 0));
-      for (const noz of ud.vectoringNozzles) {
-        noz.rotation.y = -tx * 0.36;
-        noz.rotation.x = ty * 0.36;
+      const loading = (plane.davyCd || 0) > 0.4;
+      ud.davyNoseMissile.visible = !loading;
+      if (ud.davyJaws && ud.davyJaws.length > 0) {
+        const openAng = loading ? 0.32 : 0.0;
+        for (const jaw of ud.davyJaws) {
+          jaw.rotation.x += (openAng - jaw.rotation.x) * Math.min(1, 10 * dt);
+        }
       }
     }
-    // Energy-Shield animated blue -> amber -> red hull shimmer based on shield HP ratio!
+
+    // 3) 2-Seated-Cockpit Animated Dorsal Rear Turret (live enemy tracking + patrol scan + recoil + muzzle flashes!)
+    if (ud.rearTurret) {
+      const rt = ud.rearTurret;
+      const goalYaw = plane.rearTurretHasTarget
+        ? (plane.rearTurretYaw || 0)
+        : Math.sin(time * 1.35) * 0.55;
+      const goalPitch = plane.rearTurretHasTarget
+        ? -(plane.rearTurretPitch || 0)
+        : -(0.12 + Math.sin(time * 2.1) * 0.08);
+      rt.curYaw += (goalYaw - rt.curYaw) * Math.min(1, 11 * dt);
+      rt.curPitch += (goalPitch - rt.curPitch) * Math.min(1, 11 * dt);
+      rt.yawPivot.rotation.y = rt.curYaw;
+      rt.pitchPivot.rotation.x = rt.curPitch;
+
+      const flashOn = (plane.rearTurretFlash || 0) > 0;
+      const recoilShift = flashOn ? -0.14 * Math.min(1, (plane.rearTurretFlash || 0) * 9) : 0;
+      rt.barrelsGroup.position.z += (recoilShift - rt.barrelsGroup.position.z) * Math.min(1, 24 * dt);
+      for (const fl of rt.flashes) {
+        fl.visible = flashOn;
+        if (flashOn) {
+          const sc = 0.8 + Math.random() * 0.55;
+          fl.scale.set(sc, sc, 0.85 + Math.random() * 0.6);
+        }
+      }
+    }
+
+    // 4) Gunship AC-130 Animated Side Turrets (2× 105mm Howitzers + 2× 6-Barrel Rotary Gatlings!)
+    if (ud.gunshipTurrets && ud.gunshipTurrets.length > 0) {
+      const flashOn = (plane.gunshipFlash || 0) > 0;
+      const hasAim = Boolean(plane.gunshipHasTarget && plane.gunshipAimLocal);
+      const aim = plane.gunshipAimLocal || [0, -1, 0];
+      for (let i = 0; i < ud.gunshipTurrets.length; i++) {
+        const gt = ud.gunshipTurrets[i];
+        const s = gt.side;
+        let goalYaw = Math.sin(time * 1.15 + i * 1.4) * 0.28;
+        let goalPitch = -s * (0.58 + Math.sin(time * 1.7 + i) * 0.14);
+        if (hasAim) {
+          goalYaw = Math.max(-0.58, Math.min(0.58, -s * Math.atan2(aim[2], Math.max(0.25, Math.abs(aim[0]) + 0.35))));
+          const depress = Math.max(0.22, Math.min(1.18, Math.atan2(Math.max(0.1, -aim[1]), Math.max(0.25, Math.abs(aim[0]) + 0.2))));
+          goalPitch = -s * depress;
+        }
+        gt.curYaw += (goalYaw - gt.curYaw) * Math.min(1, 9 * dt);
+        gt.curPitch += (goalPitch - gt.curPitch) * Math.min(1, 9 * dt);
+        gt.yawPivot.rotation.y = gt.curYaw;
+        gt.pitchPivot.rotation.z = gt.curPitch;
+
+        // Howitzer heavy kick recoil vs Gatling rapid vibration
+        const recTarget = flashOn ? -s * (gt.kind === 'howitzer' ? 0.18 : 0.05) : 0;
+        gt.recoilGroup.position.x += (recTarget - gt.recoilGroup.position.x) * Math.min(1, 22 * dt);
+        if (gt.flash) {
+          gt.flash.visible = flashOn;
+          if (flashOn) {
+            const sc = 0.8 + Math.random() * 0.6;
+            gt.flash.scale.set(sc, sc, 0.85 + Math.random() * 0.65);
+          }
+        }
+      }
+    }
+
+    // 5) Spinning 6-barrel rotary Gatling clusters (wing pods + gunship gatlings!)
+    if (ud.gatlingRotors && ud.gatlingRotors.length > 0) {
+      const firing = (plane.muzzleFlashTimer || 0) > 0 || (plane.gunshipFlash || 0) > 0;
+      const targetSpin = firing ? 28.0 : 1.4;
+      ud._gatlingSpin = (ud._gatlingSpin ?? 1.4) + (targetSpin - (ud._gatlingSpin ?? 1.4)) * Math.min(1, 8 * dt);
+      for (const rotor of ud.gatlingRotors) {
+        rotor.rotation.z += ud._gatlingSpin * dt;
+      }
+    }
+
+    // 6) Bomber-Body animated ventral bomb-bay doors
+    if (ud.bomberDoors && ud.bomberDoors.length > 0) {
+      const open = (plane.bomberDoorTimer || 0) > 0;
+      for (const bd of ud.bomberDoors) {
+        const goal = open ? -bd.side * 1.12 : bd.side * 0.22;
+        bd.pivot.rotation.z += (goal - bd.pivot.rotation.z) * Math.min(1, 9 * dt);
+      }
+    }
+
+    // 7) Big-Airvent spinning turbine blades & Collector-Tank magnetic core spin
+    if (ud.intakeFans && ud.intakeFans.length > 0) {
+      const fanSpeed = 5.0 + (plane.speed || 48) * 0.22;
+      for (const fan of ud.intakeFans) {
+        fan.rotation.z += fanSpeed * dt;
+      }
+    }
+
+    // 8) Dynamic-Airvent speed-responsive inlet ramp louvers
+    if (ud.dynamicFlaps && ud.dynamicFlaps.length > 0) {
+      const spdNorm = Math.max(0, Math.min(1, ((plane.speed || 48) - 25) / 70));
+      const goalAngle = 0.24 + spdNorm * 0.42;
+      for (const fl of ud.dynamicFlaps) {
+        fl.rotation.x += (goalAngle - fl.rotation.x) * Math.min(1, 8 * dt);
+      }
+    }
+
+    // 9) Converter-Tank pulsing emerald sight-glass energy glow
+    if (ud.converterCores && ud.converterCores.length > 0) {
+      const pulse = 0.48 + Math.sin(time * 5.2) * 0.14;
+      for (const mat of ud.converterCores) {
+        mat.color.setHSL(0.39, 0.92, pulse);
+      }
+    }
+
+    // 10) Vektoring-Thruster articulated gimbal nozzles + control surfaces (elevators, rudders, ailerons!)
+    const tx = Math.max(-1, Math.min(1, plane.turnInputX ?? plane.retX ?? 0));
+    const ty = Math.max(-1, Math.min(1, plane.turnInputY ?? plane.retY ?? 0));
+    if (ud.vectoringNozzles && ud.vectoringNozzles.length > 0) {
+      for (const noz of ud.vectoringNozzles) {
+        noz.rotation.y = -tx * 0.38;
+        noz.rotation.x = ty * 0.38;
+      }
+    }
+    if (ud.pitchSurfaces && ud.pitchSurfaces.length > 0) {
+      for (const ps of ud.pitchSurfaces) {
+        ps.rotation.x += (-ty * 0.34 - ps.rotation.x) * Math.min(1, 12 * dt);
+      }
+    }
+    if (ud.yawSurfaces && ud.yawSurfaces.length > 0) {
+      for (const ys of ud.yawSurfaces) {
+        ys.rotation.y += (tx * 0.34 - ys.rotation.y) * Math.min(1, 12 * dt);
+      }
+    }
+    if (ud.ailerons && ud.ailerons.length > 0) {
+      for (const al of ud.ailerons) {
+        const goal = al.side * tx * 0.30 - ty * 0.14;
+        al.pivot.rotation.x += (goal - al.pivot.rotation.x) * Math.min(1, 12 * dt);
+      }
+    }
+
+    // 11) Warp / Time booster pulsing energy rings
+    if (ud.boosterRings && ud.boosterRings.length > 0) {
+      for (let i = 0; i < ud.boosterRings.length; i++) {
+        const r = ud.boosterRings[i];
+        r.rotation.z = time * 4.5 + i * Math.PI;
+        const sc = 0.92 + Math.sin(time * 8.0 + i) * 0.14;
+        r.scale.setScalar(sc);
+      }
+    }
+
+    // 12) Energy-Shield animated blue -> amber -> red hull shimmer + spinning crystal core!
     if (ud.energyShield) {
+      const es = ud.energyShield;
+      if (es.core) {
+        es.core.rotation.y = time * 3.2;
+        es.core.rotation.x = time * 1.8;
+      }
+      if (es.halo) es.halo.rotation.z = -time * 2.6;
       const maxS = plane.shieldMaxHp || 0;
       const curS = plane.shieldHp || 0;
       const active = maxS > 0 && curS > 0.05;
-      ud.energyShield.shell.visible = active;
+      es.shell.visible = active;
       if (active) {
         const ratio = Math.max(0, Math.min(1, curS / maxS));
         const col = ratio > 0.55 ? 0x38bdf8 : ratio > 0.28 ? 0xf59e0b : 0xef4444;
-        ud.energyShield.mat.color.setHex(col);
-        ud.energyShield.coreMat.color.setHex(col);
-        ud.energyShield.mat.opacity = 0.16 + Math.sin(time * 9.0) * 0.07 + (1 - ratio) * 0.08;
-        ud.energyShield.shell.rotation.z = Math.sin(time * 2.2) * 0.06;
+        es.mat.color.setHex(col);
+        es.coreMat.color.setHex(col);
+        es.mat.opacity = 0.14 + Math.sin(time * 9.0) * 0.06 + (1 - ratio) * 0.08;
+        es.shell.rotation.z = Math.sin(time * 2.2) * 0.05;
       } else {
-        ud.energyShield.coreMat.color.setHex(0xef4444);
+        es.coreMat.color.setHex(0xef4444);
       }
     }
   }
