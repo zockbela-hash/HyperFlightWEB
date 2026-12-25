@@ -449,6 +449,32 @@ export class InputManager {
     };
   }
 
+  /** Returns instant local normalized aim coordinates (zero network lag for VS reticle). */
+  getLocalAim() {
+    if (this.mode === 'mouse') {
+      return { active: true, aimX: this.mouseAimX, aimY: this.mouseAimY };
+    }
+    if (this.mode === 'touch') {
+      return { active: true, aimX: this.touchAimX, aimY: this.touchAimY };
+    }
+    if (this.mode === 'gamepad' && this.gamepadConnected) {
+      const gp = this.pollGamepadStatus();
+      if (gp) {
+        const dz = this.settings.gamepadDeadzone ?? 0.14;
+        const sens = this.settings.gamepadSensitivity ?? 1.1;
+        const inv = this.settings.gamepadInvertY ? -1.0 : 1.0;
+        const lx = this.applyDeadzone(gp.axes[0] || 0, dz);
+        const ly = this.applyDeadzone(gp.axes[1] || 0, dz);
+        return {
+          active: true,
+          aimX: Math.max(-1.0, Math.min(1.0, lx * sens)),
+          aimY: Math.max(-1.0, Math.min(1.0, -ly * sens * inv)),
+        };
+      }
+    }
+    return { active: false, aimX: 0, aimY: 0 };
+  }
+
   sample() {
     const k = this.keys;
     const tb = this.touchButtons;

@@ -109,7 +109,23 @@ export class GameRenderer {
     this._vsLastSnapT = -1;
     this._vsSnapAge = 0;
 
+    this.perfMode = false;
+    this.lastVsLocal = null;
+
     this.resize(window.innerWidth, window.innerHeight);
+  }
+
+  setPerformanceMode(enabled) {
+    this.perfMode = Boolean(enabled);
+    const pr = this.perfMode ? 0.85 : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(pr);
+    this.resize(window.innerWidth, window.innerHeight);
+    this.ocean.setPerformanceMode(this.perfMode);
+    this.islands.setPerformanceMode(this.perfMode);
+    this.fx.setPerformanceMode(this.perfMode);
+    if (this.perfMode && this._vsParticles.length > 140) {
+      this._vsParticles.length = 140;
+    }
   }
 
   resize(width, height) {
@@ -481,7 +497,8 @@ export class GameRenderer {
   }
 
   _addVsParticle(pos, vel, kind, life) {
-    if (this._vsParticles.length < 480) {
+    const cap = this.perfMode ? 140 : 480;
+    if (this._vsParticles.length < cap) {
       this._vsParticles.push({
         id: Math.random(),
         pos: [pos[0], pos[1], pos[2]],
@@ -572,6 +589,9 @@ export class GameRenderer {
     const camPos = this._smoothVec3(meS.entry, 'camPos', camGoal, 20.0, frameDt);
     const camFwd = this._smoothBasis(meS.entry, 'camFwd', rawMe.camFwd, 20.0, frameDt);
     const camUp = this._smoothBasis(meS.entry, 'camUp', rawMe.camUp, 20.0, frameDt);
+    const chaseDir = rawMe.chaseDir
+      ? this._smoothBasis(meS.entry, 'chaseDir', rawMe.chaseDir, 24.0, frameDt)
+      : rawMe.chaseDir;
     const me = {
       ...rawMe,
       pos: meS.pos,
@@ -581,6 +601,7 @@ export class GameRenderer {
       camPos,
       camFwd,
       camUp,
+      chaseDir,
     };
 
     // Orient camera to smoothed local player chase cam
@@ -600,6 +621,8 @@ export class GameRenderer {
     }
 
     const renderTime = state.t + this._vsSnapAge;
+    const contrailRate = this.perfMode ? 0.14 : 0.45;
+    const enemyContrailRate = this.perfMode ? 0.12 : 0.35;
 
     // Update sky, ocean, islands around smoothed local player
     this.sky.update(this.camera.position, clouds);
@@ -612,7 +635,7 @@ export class GameRenderer {
       simToThreeVec3(me.pos, this.playerMesh.position);
       applySimBasis(this.playerMesh, me.right, me.up, me.fwd);
       this.updateAfterburners(this.playerMesh, me.speed, me.speed > 65 || me.boosting, renderTime);
-      if (me.speed > 56 && Math.random() < 0.45) {
+      if (me.speed > 56 && Math.random() < contrailRate) {
         for (const side of [-2.2, 2.2]) {
           this._addVsParticle(
             [me.pos[0] + me.right[0] * side - me.fwd[0] * 1.1, me.pos[1] + me.right[1] * side - me.fwd[1] * 1.1, me.pos[2] + me.right[2] * side - me.fwd[2] * 1.1],
@@ -652,7 +675,7 @@ export class GameRenderer {
           }
         }
       }
-      if (rp.speed > 54 && Math.random() < 0.45) {
+      if (rp.speed > 54 && Math.random() < contrailRate) {
         for (const side of [-2.2, 2.2]) {
           this._addVsParticle(
             [rs.pos[0] + rs.right[0] * side - rs.fwd[0] * 1.1, rs.pos[1] + rs.right[1] * side - rs.fwd[1] * 1.1, rs.pos[2] + rs.right[2] * side - rs.fwd[2] * 1.1],
@@ -677,7 +700,7 @@ export class GameRenderer {
     const age = this._vsSnapAge;
     const smoothEnemies = (state.enemies || []).map((e) => {
       const es = smoothEntity(`e:${e.id}`, e.pos, e.fwd, e.right, e.up, e.speed || 0, null, 15.0);
-      if ((e.kind === 'fighter' || e.kind === 'ace') && Math.random() < 0.35) {
+      if ((e.kind === 'fighter' || e.kind === 'ace') && Math.random() < enemyContrailRate) {
         this._addVsParticle(
           [es.pos[0] - es.fwd[0] * 1.3, es.pos[1], es.pos[2] - es.fwd[2] * 1.3],
           [0, 0, 0],
@@ -798,6 +821,15 @@ export class GameRenderer {
     this.playerMesh.visible = me.alive && !(me.invuln > 0 && Math.floor(renderTime * 12) % 2 === 0);
 
     this.renderer.render(this.scene, this.camera);
+
+    // Derive exact camRight matching the smoothed camera for zero-lag off-screen chase projection
+    const crx = me.camUp[1] * me.camFwd[2] - me.camUp[2] * me.camFwd[1];
+    const cry = me.camUp[2] * me.camFwd[0] - me.camUp[0] * me.camFwd[2];
+    const crz = me.camUp[0] * me.camFwd[1] - me.camUp[1] * me.camFwd[0];
+    const crLen = Math.hypot(crx, cry, crz) || 1;
+    me.camRight = [crx / crLen, cry / crLen, crz / crLen];
+    this.lastVsLocal = me;
+    return me;
   }
 
   render(sim) {

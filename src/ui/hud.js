@@ -503,7 +503,7 @@ export class GameHUD {
       this.elFlashMsg.classList.add('hidden');
     }
 
-    // War Thunder Arcade Chase Target Circle + REAL Aircraft Nose Crosshair
+    // War Thunder Arcade Chase Target Circle + REAL Aircraft Nose Crosshair (GPU translate3d, zero reflow lag!)
     if (p.trick === null) {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
@@ -511,18 +511,26 @@ export class GameHUD {
       this.elReticle.classList.remove('hidden');
 
       if (isChase) {
-        // Real green aircraft nose indicator projected from 3D world forward vector!
+        // Real green aircraft nose indicator projected from SAME-FRAME smoothed 3D forward vector!
         const nosePt = [p.pos[0] + p.fwd[0] * 120, p.pos[1] + p.fwd[1] * 120, p.pos[2] + p.fwd[2] * 120];
         const projNose = renderer.projectSimPoint(nosePt);
         const sx = projNose ? projNose.x : vw * 0.5;
         const sy = projNose ? projNose.y : vh * 0.5;
-        this.elReticle.style.left = `${sx}px`;
-        this.elReticle.style.top = `${sy}px`;
+        this.elReticle.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
       } else {
-        const sx = vw * 0.5 + p.retX * (vw * PLAYER.RETICLE_SPAN_X);
-        const sy = vh * 0.5 - p.retY * (vh * PLAYER.RETICLE_SPAN_Y);
-        this.elReticle.style.left = `${sx}px`;
-        this.elReticle.style.top = `${sy}px`;
+        // In classic mode, read instant local input during VS so reticle has 0ms network round-trip lag!
+        let rxNorm = p.retX;
+        let ryNorm = p.retY;
+        if (sim.isVS && this.input.getLocalAim) {
+          const localAim = this.input.getLocalAim();
+          if (localAim.active) {
+            rxNorm = localAim.aimX;
+            ryNorm = localAim.aimY;
+          }
+        }
+        const sx = vw * 0.5 + rxNorm * (vw * PLAYER.RETICLE_SPAN_X);
+        const sy = vh * 0.5 - ryNorm * (vh * PLAYER.RETICLE_SPAN_Y);
+        this.elReticle.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
       }
       this.elReticle.classList.toggle('lock-on', p.lockEnabled && !p.lockedTargetId);
       this.elReticle.classList.toggle('locked', Boolean(p.lockEnabled && p.lockedTargetId));
@@ -532,7 +540,11 @@ export class GameHUD {
         if (isChase) {
           let cx = vw * 0.5 + (p.chaseX ?? p.retX) * (vw * PLAYER.RETICLE_SPAN_X);
           let cy = vh * 0.5 - (p.chaseY ?? p.retY) * (vh * PLAYER.RETICLE_SPAN_Y);
-          if (p.chaseDir) {
+          const localAim = sim.isVS && this.input.getLocalAim ? this.input.getLocalAim() : null;
+          if (localAim && localAim.active && this.input.mode === 'mouse') {
+            cx = vw * 0.5 + localAim.aimX * (vw * PLAYER.RETICLE_SPAN_X);
+            cy = vh * 0.5 - localAim.aimY * (vh * PLAYER.RETICLE_SPAN_Y);
+          } else if (p.chaseDir) {
             const tgtPt = [
               p.pos[0] + p.chaseDir[0] * 140,
               p.pos[1] + p.chaseDir[1] * 140,
@@ -543,16 +555,17 @@ export class GameHUD {
               cx = Math.max(40, Math.min(vw - 40, projTgt.x));
               cy = Math.max(48, Math.min(vh - 48, projTgt.y));
             } else {
-              // Behind camera: pin red circle cleanly to left/right/top/bottom screen edge toward target
-              const rx = p.chaseDir[0] * sim.camRight[0] + p.chaseDir[1] * sim.camRight[1] + p.chaseDir[2] * sim.camRight[2];
-              const ry = p.chaseDir[0] * sim.camUp[0] + p.chaseDir[1] * sim.camUp[1] + p.chaseDir[2] * sim.camUp[2];
+              // Behind camera: pin red circle cleanly to viewport edge toward target
+              const cr = sim.camRight || p.right;
+              const cu = sim.camUp || p.up;
+              const rx = p.chaseDir[0] * cr[0] + p.chaseDir[1] * cr[1] + p.chaseDir[2] * cr[2];
+              const ry = p.chaseDir[0] * cu[0] + p.chaseDir[1] * cu[1] + p.chaseDir[2] * cu[2];
               const len = Math.hypot(rx, ry) || 1;
               cx = Math.max(40, Math.min(vw - 40, vw * 0.5 + (rx / len) * vw * 0.44));
               cy = Math.max(48, Math.min(vh - 48, vh * 0.5 - (ry / len) * vh * 0.42));
             }
           }
-          this.elChaseCursor.style.left = `${cx}px`;
-          this.elChaseCursor.style.top = `${cy}px`;
+          this.elChaseCursor.style.transform = `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) translate(-50%, -50%)`;
           this.elChaseCursor.classList.toggle('locked', Boolean(p.lockEnabled && p.lockedTargetId));
         }
       }
@@ -561,14 +574,13 @@ export class GameHUD {
       this.elChaseCursor?.classList.add('hidden');
     }
 
-    // 3D-to-2D Lock Marker
+    // 3D-to-2D Lock Marker (GPU translate3d)
     const tgt = p.lockEnabled ? sim.getTargetById(p.lockedTargetId) : null;
     if (tgt) {
       const proj = renderer.projectSimPoint(tgt.pos);
       if (proj && proj.inView) {
         this.elLockMarker.classList.remove('hidden');
-        this.elLockMarker.style.left = `${proj.x}px`;
-        this.elLockMarker.style.top = `${proj.y}px`;
+        this.elLockMarker.style.transform = `translate3d(${proj.x.toFixed(1)}px, ${proj.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
         const acquired = p.lockTimer >= PLAYER.LOCK_TIME;
         const dist = Math.round(vLen(vSub(tgt.pos, p.pos)));
         this.elLockFrame.classList.toggle('acquired', acquired);
@@ -580,6 +592,14 @@ export class GameHUD {
     } else {
       this.elLockMarker.classList.add('hidden');
     }
+
+    // Throttle compass & radar DOM/Canvas redraws in Performance Mode (massive iPad Safari win!)
+    const nowMs = performance.now();
+    const perfOn = Boolean(this.input.settings.performanceMode);
+    if (perfOn && nowMs - (this._lastNavUpdateMs || 0) < 75) {
+      return;
+    }
+    this._lastNavUpdateMs = nowMs;
 
     // Live scrolling Compass
     const hdg = ((Math.round((Math.atan2(p.fwd[0], p.fwd[2]) * 180) / Math.PI) % 360) + 360) % 360;

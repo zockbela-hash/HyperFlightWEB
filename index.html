@@ -273,6 +273,7 @@
             </select>
           </label>
           <label><input id="st-carrier-intro" type="checkbox" checked /><span>Träger-Start</span></label>
+          <label title="Reduziert Pixelrate, Ozean- & Insel-Details sowie Blur-Effekte für iPad/Mobil"><input id="st-perf-mode" type="checkbox" /><span>Performance</span></label>
         </div>
 
         <div class="st-tabs">
@@ -390,9 +391,10 @@
           <div class="annunciators">
             <span class="ann-lamp green">PWR OK</span>
             <span class="ann-lamp cyan">AVIONICS</span>
-            <span class="version-badge">v1.1.1</span>
+            <span class="version-badge">v1.1.2</span>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
+            <button id="btn-perf-menu" class="cp-key" type="button" style="padding:4px 10px;font-size:10px;"><span class="btn-led amber"></span>PERF: AUS</button>
             <button id="btn-fullscreen-menu" class="cp-key" type="button" style="padding:4px 10px;font-size:10px;"><span class="btn-led cyan"></span>VOLLBILD</button>
             <span id="start-highscore" class="highscore-inline">REC 000000</span>
           </div>
@@ -702,7 +704,7 @@
             <span class="ann-lamp amber">PAUSE</span>
             <span class="ann-lamp cyan">HOLD</span>
           </div>
-          <span class="version-badge">v1.1.1</span>
+          <span class="version-badge">v1.1.2</span>
         </div>
         <div class="mfd-bevel-frame">
           <div class="mfd-screen main-mfd" style="text-align:center;">

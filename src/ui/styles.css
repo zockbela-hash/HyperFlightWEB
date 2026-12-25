@@ -528,13 +528,15 @@ html, body {
 
 /* Classic Circular + Crosshair HUD Gunsight Reticle */
 #reticle {
-  position: absolute;
-  left: 50%;
-  top: 50%;
+  position: fixed;
+  left: 0;
+  top: 0;
   width: 50px;
   height: 50px;
-  transform: translate(-50%, -50%);
+  transform: translate3d(50vw, 50vh, 0) translate(-50%, -50%);
+  will-change: transform;
   pointer-events: none;
+  z-index: 15;
 }
 #reticle .ring {
   position: absolute;
@@ -563,8 +565,11 @@ html, body {
 
 /* 3D-to-2D Lock Bracket (true square corner ticks) */
 #lock-marker {
-  position: absolute;
-  transform: translate(-50%, -50%);
+  position: fixed;
+  left: 0;
+  top: 0;
+  transform: translate3d(-200px, -200px, 0) translate(-50%, -50%);
+  will-change: transform;
   pointer-events: none;
   text-align: center;
   font-family: var(--font-mono);
@@ -2077,19 +2082,17 @@ input[type="checkbox"].gp-focus {
 /* War Thunder Arcade / Turret-Aim Persistent Red Target Circle */
 #chase-cursor {
   position: fixed;
+  left: 0;
+  top: 0;
   width: 46px;
   height: 46px;
-  margin-left: -23px;
-  margin-top: -23px;
+  transform: translate3d(50vw, 50vh, 0) translate(-50%, -50%);
+  will-change: transform;
   pointer-events: none;
   z-index: 14;
   border: 2.5px solid #ff3b3b;
   border-radius: 50%;
-  box-shadow:
-    0 0 0 1.5px rgba(0, 0, 0, 0.72),
-    0 0 14px rgba(255, 59, 59, 0.72),
-    inset 0 0 6px rgba(255, 59, 59, 0.25);
-  transition: border-color 0.12s, box-shadow 0.12s;
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.72), 0 0 10px rgba(255, 59, 59, 0.65);
 }
 #chase-cursor::after {
   content: '';
@@ -2106,7 +2109,30 @@ input[type="checkbox"].gp-focus {
 }
 #chase-cursor.locked {
   border-color: #ffe066;
-  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.8), 0 0 16px rgba(255, 224, 102, 0.85);
+  box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.8), 0 0 14px rgba(255, 224, 102, 0.8);
+}
+
+/* Performance Mode (iPad / Android / low-GPU browsers): strip expensive backdrop blurs & heavy glow shadows */
+body.perf-mode *,
+body.perf-mode *::before,
+body.perf-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.perf-mode .cockpit-bezel,
+body.perf-mode .cockpit-console,
+body.perf-mode .alert-banner,
+body.perf-mode #reticle .ring,
+body.perf-mode #chase-cursor {
+  box-shadow: none !important;
+}
+body.perf-mode .cm-dot {
+  text-shadow: none !important;
+}
+#btn-perf-menu.perf-on {
+  border-color: #86efac;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, transparent 48%), linear-gradient(180deg, #16a34a 0%, #14532d 100%);
+  color: #fff;
 }
 
 /* Carrier Intro Overlay */

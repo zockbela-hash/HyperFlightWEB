@@ -1,4 +1,4 @@
-// HyperFlightWEB v1.1.1 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
+// HyperFlightWEB v1.1.2 — Bootstrap wiring Single-Player Simulation, Integrated VS Multiplayer,
 // Procedural Web Audio Engine, Carrier Launch Intro, Real Pause Screen, Fullscreen,
 // Renderer, InputManager, Cockpit HUD, Settings Modal, Gamepad Navigation, and PWA registration.
 
@@ -204,13 +204,26 @@ const hud = new GameHUD(input, {
   onScreenshot: downloadScreenshot,
 });
 
+const applyPerformanceMode = () => {
+  const on = Boolean(input.settings.performanceMode);
+  renderer.setPerformanceMode(on);
+  document.body.classList.toggle('perf-mode', on);
+  const btn = document.getElementById('btn-perf-menu');
+  if (btn) {
+    btn.classList.toggle('perf-on', on);
+    btn.innerHTML = `<span class="btn-led ${on ? 'green' : 'amber'}"></span>PERF: ${on ? 'AN' : 'AUS'}`;
+  }
+};
+
 const settingsUI = new ControlSettingsUI(input, {
   onOpenChange: () => hud.syncModeUI(),
   onSettingsApplied: () => {
     sound.setVolume(input.settings.masterVolume ?? 0.7, Boolean(input.settings.muted));
+    applyPerformanceMode();
     hud.syncModeUI();
   },
 });
+applyPerformanceMode();
 
 const vsUI = new VSUI(vsClient, {
   onMatchStart: startVSMatch,
@@ -239,6 +252,13 @@ document.getElementById('btn-open-settings').addEventListener('click', openSetti
 document.getElementById('hud-setup-btn').addEventListener('click', openSettingsForCurrentMode);
 document.getElementById('btn-open-vs').addEventListener('click', () => vsUI.openModal());
 
+document.getElementById('btn-perf-menu')?.addEventListener('click', () => {
+  input.settings.performanceMode = !input.settings.performanceMode;
+  input.applySettings(input.settings);
+  settingsUI.syncSlidersFromSettings();
+  applyPerformanceMode();
+  hud.syncModeUI();
+});
 document.getElementById('btn-fullscreen-menu')?.addEventListener('click', toggleFullscreen);
 document.getElementById('btn-settings-fullscreen')?.addEventListener('click', toggleFullscreen);
 document.getElementById('btn-pause-fullscreen')?.addEventListener('click', toggleFullscreen);
@@ -406,17 +426,18 @@ function loopInner(now) {
     }
     const state = vsClient.latestState;
     if (state) {
-      renderer.renderVS(state, vsClient.playerId, sim.clouds, dt);
+      const smoothedMe = renderer.renderVS(state, vsClient.playerId, sim.clouds, dt);
       const me = state.players.find((p) => p.id === vsClient.playerId);
-      if (me) {
+      const viewMe = smoothedMe || me;
+      if (viewMe) {
         sound.updateFlightLoop({
-          active: me.alive,
-          speed: me.speed,
-          boosting: me.boosting,
-          cobra: me.trick === 'cobra',
+          active: viewMe.alive,
+          speed: viewMe.speed,
+          boosting: viewMe.boosting,
+          cobra: viewMe.trick === 'cobra',
           samThreat: (state.enemySams || []).some((s) => !s.distracted),
-          locking: me.lockEnabled && !me.lockedTargetId,
-          locked: Boolean(me.lockEnabled && me.lockedTargetId),
+          locking: viewMe.lockEnabled && !viewMe.lockedTargetId,
+          locked: Boolean(viewMe.lockEnabled && viewMe.lockedTargetId),
         });
         const isTeams = state.rules?.teamMode === 'teams';
         const remotePlayers = state.players
@@ -426,25 +447,26 @@ function loopInner(now) {
             name: pl.name,
             pos: pl.pos,
             color: pl.color,
-            ally: isTeams && pl.team === me.team,
+            ally: isTeams && pl.team === viewMe.team,
           }));
         hud.update({
           ...sim,
+          isVS: true,
           timeElapsed: state.t,
-          score: me.score,
+          score: viewMe.score,
           combo: 1,
           wave: state.rules?.killLimit || 'VS',
-          camPos: me.camPos || sim.camPos,
-          camFwd: me.camFwd || sim.camFwd,
-          camUp: me.camUp || sim.camUp,
-          camRight: me.camRight || sim.camRight,
-          plane: { ...me, maxMissiles: 2 },
+          camPos: viewMe.camPos || sim.camPos,
+          camFwd: viewMe.camFwd || sim.camFwd,
+          camUp: viewMe.camUp || sim.camUp,
+          camRight: viewMe.camRight || sim.camRight,
+          plane: { ...viewMe, maxMissiles: 2 },
           boss: null,
           enemies: state.enemies || [],
           enemySams: state.enemySams || [],
           remotePlayers,
-          flashMsg: me.flashMsg,
-          flashTimer: me.flashMsg ? 1 : 0,
+          flashMsg: viewMe.flashMsg,
+          flashTimer: viewMe.flashMsg ? 1 : 0,
           photoMode: false,
           getTargetById: (id) => {
             const pl = state.players.find((x) => x.id === id);

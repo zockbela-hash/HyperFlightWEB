@@ -887,8 +887,8 @@ export class LowPolyFX {
       }
     }
 
-    // Apply pooled dynamic explosion point light shifting warm-white -> fiery orange
-    if (bestFlash > 0.5 && bestPos) {
+    // Apply pooled dynamic explosion point light shifting warm-white -> fiery orange (skipped in Performance Mode)
+    if (!this.perfMode && bestFlash > 0.5 && bestPos) {
       this.flashLight.position.set(bestPos[0], bestPos[1] + 2.5, -bestPos[2]);
       this._tmpLightCol.copy(this._colFlashWarm).lerp(this._colFlashHot, Math.min(1, bestProg * 2.2));
       this.flashLight.color.copy(this._tmpLightCol);
@@ -896,5 +896,10 @@ export class LowPolyFX {
     } else {
       this.flashLight.intensity = 0;
     }
+  }
+
+  setPerformanceMode(enabled) {
+    this.perfMode = Boolean(enabled);
+    if (this.perfMode) this.flashLight.intensity = 0;
   }
 }

@@ -199,12 +199,17 @@ export class LowPolyIslands {
   constructor() {
     this.group = new THREE.Group();
     this.tiles = new Map(); // "ix,iz" -> Group | null
+    this.perfMode = false;
+  }
+
+  setPerformanceMode(enabled) {
+    this.perfMode = Boolean(enabled);
   }
 
   update(simPlayerPos) {
     const pix = Math.floor(simPlayerPos[0] / TILE_SIZE);
     const piz = Math.floor(simPlayerPos[2] / TILE_SIZE);
-    const viewRadius = 2; // 5x5 tile neighborhood
+    const viewRadius = this.perfMode ? 1 : 2; // 3x3 in perf mode vs 5x5 normal
 
     const keepKeys = new Set();
     for (let dx = -viewRadius; dx <= viewRadius; dx++) {

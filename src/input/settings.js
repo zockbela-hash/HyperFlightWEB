@@ -73,6 +73,7 @@ export function createDefaultSettings() {
     masterVolume: 0.7,
     muted: false,
     playCarrierIntro: true,
+    performanceMode: false,
     mouseSensitivity: 1.0,
     keyboardSensitivity: 1.0,
     keyboardInvertY: false,

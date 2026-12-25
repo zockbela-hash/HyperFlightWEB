@@ -89,6 +89,14 @@ export class ControlSettingsUI {
         this.input.applySettings(this.input.settings);
       });
     }
+    const perfEl = this.$('st-perf-mode');
+    if (perfEl) {
+      perfEl.addEventListener('change', () => {
+        this.input.settings.performanceMode = perfEl.checked;
+        this.input.applySettings(this.input.settings);
+        if (this.onSettingsApplied) this.onSettingsApplied();
+      });
+    }
 
     // Tab switches
     document.querySelectorAll('.st-tab').forEach((btn) => {
@@ -272,6 +280,7 @@ export class ControlSettingsUI {
     if (this.$('st-muted')) this.$('st-muted').checked = Boolean(s.muted);
     if (this.$('st-flight-style')) this.$('st-flight-style').value = s.flightControlStyle === 'chase' ? 'chase' : 'classic';
     if (this.$('st-carrier-intro')) this.$('st-carrier-intro').checked = s.playCarrierIntro !== false;
+    if (this.$('st-perf-mode')) this.$('st-perf-mode').checked = Boolean(s.performanceMode);
 
     this.$('st-mouse-sens').value = s.mouseSensitivity;
     this.$('st-mouse-sens-val').textContent = `${s.mouseSensitivity.toFixed(2)}×`;
