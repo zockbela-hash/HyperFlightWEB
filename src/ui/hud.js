@@ -512,7 +512,7 @@ export class GameHUD {
 
       if (isChase) {
         // Real green aircraft nose indicator projected from SAME-FRAME smoothed 3D forward vector!
-        const nosePt = [p.pos[0] + p.fwd[0] * 120, p.pos[1] + p.fwd[1] * 120, p.pos[2] + p.fwd[2] * 120];
+        const nosePt = [p.pos[0] + p.fwd[0] * 160, p.pos[1] + p.fwd[1] * 160, p.pos[2] + p.fwd[2] * 160];
         const projNose = renderer.projectSimPoint(nosePt);
         const sx = projNose ? projNose.x : vw * 0.5;
         const sy = projNose ? projNose.y : vh * 0.5;
@@ -540,15 +540,11 @@ export class GameHUD {
         if (isChase) {
           let cx = vw * 0.5 + (p.chaseX ?? p.retX) * (vw * PLAYER.RETICLE_SPAN_X);
           let cy = vh * 0.5 - (p.chaseY ?? p.retY) * (vh * PLAYER.RETICLE_SPAN_Y);
-          const localAim = sim.isVS && this.input.getLocalAim ? this.input.getLocalAim() : null;
-          if (localAim && localAim.active && this.input.mode === 'mouse') {
-            cx = vw * 0.5 + localAim.aimX * (vw * PLAYER.RETICLE_SPAN_X);
-            cy = vh * 0.5 - localAim.aimY * (vh * PLAYER.RETICLE_SPAN_Y);
-          } else if (p.chaseDir) {
+          if (p.chaseDir) {
             const tgtPt = [
-              p.pos[0] + p.chaseDir[0] * 140,
-              p.pos[1] + p.chaseDir[1] * 140,
-              p.pos[2] + p.chaseDir[2] * 140,
+              p.pos[0] + p.chaseDir[0] * 160,
+              p.pos[1] + p.chaseDir[1] * 160,
+              p.pos[2] + p.chaseDir[2] * 160,
             ];
             const projTgt = renderer.projectSimPoint(tgtPt);
             if (projTgt) {

@@ -1102,6 +1102,12 @@ export class GameSimulation {
         p.fwd = vNorm([p.fwd[0], Math.max(0.18, Math.abs(p.fwd[1])), p.fwd[2]]);
         p.right = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
         p.up = vCross(p.fwd, p.right);
+        if (p.controlStyle === 'chase') {
+          p.chasePitch = Math.max(0.18, p.chasePitch || 0);
+          const cp = Math.cos(p.chasePitch);
+          p.chaseDir = vNorm([Math.sin(p.chaseYaw || 0) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw || 0) * cp]);
+          if (p.chaseY < 0) p.chaseY = 0;
+        }
       }
       p.pos[1] = PLAYER.MIN_ALT;
     } else if (p.pos[1] > PLAYER.MAX_ALT) {

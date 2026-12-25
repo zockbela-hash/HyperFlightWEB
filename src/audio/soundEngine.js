@@ -1,4 +1,4 @@
-// Procedural Web Audio API Sound Engine for HyperFlightWEB v1.1.2.
+// Procedural Web Audio API Sound Engine for HyperFlightWEB v1.1.3.
 // Zero external audio files — works offline in browsers, iPad PWA, and Electron AppImage.
 // Covers: UI clicks/nav/tabs, continuous jet engine, bullets, missiles, flares, lock-on,
 // SAM warning alarm, hits, scaled explosions, Goliath Zeppelin horn/flak, Titan Battleship horn/cannon,

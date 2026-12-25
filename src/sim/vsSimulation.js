@@ -59,6 +59,12 @@ function r2(n) {
 function rv(v) {
   return [r2(v[0]), r2(v[1]), r2(v[2])];
 }
+function r3(n) {
+  return Math.round(n * 1000) / 1000;
+}
+function rv3(v) {
+  return [r3(v[0]), r3(v[1]), r3(v[2])];
+}
 
 export class VSSimulation {
   constructor(rules = {}) {
@@ -887,23 +893,46 @@ export class VSSimulation {
         p.fwd = vNorm([p.fwd[0], Math.max(0.18, Math.abs(p.fwd[1])), p.fwd[2]]);
         p.right = vNorm(vCross([0, 1, 0], p.fwd));
         p.up = vCross(p.fwd, p.right);
+        if (p.controlStyle === 'chase') {
+          p.chasePitch = Math.max(0.18, p.chasePitch || 0);
+          const cp = Math.cos(p.chasePitch);
+          p.chaseDir = vNorm([Math.sin(p.chaseYaw || 0) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw || 0) * cp]);
+          if (p.chaseY < 0) p.chaseY = 0;
+        }
       }
     } else if (p.pos[1] > PLAYER.MAX_ALT) {
       p.pos[1] = PLAYER.MAX_ALT;
     }
 
-    // Soft arena boundary nudge (keeps dogfights dense & exciting!)
+    // Soft arena boundary turn-back (guides chase target circle itself so nose & circle NEVER fight!)
     const horizDist = Math.hypot(p.pos[0], p.pos[2]);
     if (horizDist > 340.0) {
       const toCenter = vNorm([-p.pos[0], 0, -p.pos[2]]);
-      p.fwd = vNorm(vLerp(p.fwd, toCenter, 2.0 * dt));
-      orthonormalize(p);
+      if (p.controlStyle === 'chase' && p.chaseDir) {
+        let targetDir = toCenter;
+        if (vDot(p.chaseDir, toCenter) < -0.92) {
+          // Perpendicular nudge so straight-out flyers never deadlock at 180° opposite center
+          targetDir = vNorm([toCenter[2], 0, -toCenter[0]]);
+        }
+        const turnK = 1.0 - Math.exp(-2.6 * dt);
+        p.chaseDir = vNorm(vLerp(p.chaseDir, targetDir, turnK));
+        pState.camFwd = vNorm(vLerp(pState.camFwd, targetDir, turnK));
+        p.chaseYaw = Math.atan2(p.chaseDir[0], p.chaseDir[2]);
+        p.chasePitch = Math.asin(clamp(p.chaseDir[1], -0.92, 0.92));
+      } else {
+        let targetDir = toCenter;
+        if (vDot(p.fwd, toCenter) < -0.92) {
+          targetDir = vNorm([toCenter[2], 0, -toCenter[0]]);
+        }
+        p.fwd = vNorm(vLerp(p.fwd, targetDir, 1.0 - Math.exp(-2.2 * dt)));
+        orthonormalize(p);
+      }
       this.showPlayerMsg(pState, 'ARENA-GRENZE — ZURÜCK!', 0.6);
     }
 
-    // Lock-On (targets enemy players AND optional AI enemies!)
+    // Lock-On (targets enemy players AND optional AI enemies — uses nose vector in chase mode!)
     if (p.lockEnabled) {
-      const aimDir = this.getAimDir(pState);
+      const aimDir = p.controlStyle === 'chase' ? p.fwd : this.getAimDir(pState);
       let bestId = null;
       let bestDot = PLAYER.LOCK_MIN_DOT;
       for (const other of this.players.values()) {
@@ -1182,9 +1211,9 @@ export class VSSimulation {
         respawnTimer: r2(ps.respawnTimer),
         flashMsg: ps.flashTimer > 0 ? ps.flashMsg : '',
         pos: rv(ps.plane.pos),
-        fwd: rv(ps.plane.fwd),
-        right: rv(ps.plane.right),
-        up: rv(ps.plane.up),
+        fwd: rv3(ps.plane.fwd),
+        right: rv3(ps.plane.right),
+        up: rv3(ps.plane.up),
         speed: r2(ps.plane.speed),
         hp: ps.plane.hp,
         maxHp: ps.plane.maxHp,
@@ -1198,17 +1227,17 @@ export class VSSimulation {
         lockEnabled: ps.plane.lockEnabled,
         lockedTargetId: ps.plane.lockedTargetId,
         lockTimer: r2(ps.plane.lockTimer),
-        retX: r2(ps.plane.retX),
-        retY: r2(ps.plane.retY),
-        chaseX: r2(ps.plane.chaseX || ps.plane.retX),
-        chaseY: r2(ps.plane.chaseY || ps.plane.retY),
-        chaseDir: rv(ps.plane.chaseDir || ps.plane.fwd),
+        retX: r3(ps.plane.retX),
+        retY: r3(ps.plane.retY),
+        chaseX: r3(ps.plane.chaseX || ps.plane.retX),
+        chaseY: r3(ps.plane.chaseY || ps.plane.retY),
+        chaseDir: rv3(ps.plane.chaseDir || ps.plane.fwd),
         controlStyle: ps.plane.controlStyle || 'classic',
         trick: ps.plane.trick,
         camPos: rv(ps.camPos),
-        camFwd: rv(ps.camFwd),
-        camUp: rv(ps.camUp),
-        camRight: rv(ps.camRight),
+        camFwd: rv3(ps.camFwd),
+        camUp: rv3(ps.camUp),
+        camRight: rv3(ps.camRight),
       })),
       enemies: this.enemies.map((e) => ({
         id: e.id,
