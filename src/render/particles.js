@@ -15,7 +15,8 @@ const PARTICLE_COLORS = {
   smoke: new THREE.Color(0x64748b),
   debris: new THREE.Color(0x334155),
   splash: new THREE.Color(0xe6f9ff),
-  dirt: new THREE.Color(0x8b5a2b),
+  dirt: new THREE.Color(0x6b4a2b),
+  dust: new THREE.Color(0xc4ad8e),
   contrail: new THREE.Color(0xf8fbff),
 };
 
@@ -25,7 +26,7 @@ function seededUnit(seed) {
 }
 
 export class LowPolyFX {
-  constructor(maxParticles = 560) {
+  constructor(maxParticles = 760) {
     this.group = new THREE.Group();
     this.maxParticles = maxParticles;
 
@@ -122,11 +123,12 @@ export class LowPolyFX {
   }
 
   buildExplosionGroup(id, radius, style = 'normal') {
+    if (style === 'sam_dirt') return this.buildSamDustGroup(id, radius);
     const g = new THREE.Group();
     const isBig = radius > 3.5;
     const isCrit = style === 'crit';
     const isBomb = style === 'bomb_blast';
-    const isSamDirt = style === 'sam_dirt';
+    const isSamDirt = false;
 
     // 1) Blinding fog-free flash core
     const core = new THREE.Mesh(
@@ -332,6 +334,204 @@ export class LowPolyFX {
     }
 
     g.userData = { style, core, halo, lobes, shock, shockMat, shock2, shock2Mat, sparks, shards, smokePuffs };
+    return g;
+  }
+
+  /** Multi-second SAM ground detonation dust cloud: brief bright flash, sandy shockwaves, wide skirt, towering sunlit billowing dust column, soil clods & hot sparks (NO brown sphere!). */
+  buildSamDustGroup(id, radius) {
+    const g = new THREE.Group();
+
+    // 1) Sharp brief white-orange ground detonation flash (vanishes fast!)
+    const core = new THREE.Mesh(
+      this.coreGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xfff3c4,
+        transparent: true,
+        opacity: 1.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    g.add(core);
+
+    const halo = new THREE.Mesh(
+      this.shellGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xff8c1a,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    g.add(halo);
+
+    // 2) Twin sandy ground-hugging shockwave dust rings
+    const shockMat = new THREE.MeshBasicMaterial({
+      color: 0xdcc7ab,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    });
+    const shock = new THREE.Mesh(this.shockTorusGeo, shockMat);
+    shock.rotation.x = Math.PI * 0.5;
+    shock.position.y = 0.6;
+    g.add(shock);
+
+    const shock2Mat = new THREE.MeshBasicMaterial({
+      color: 0xb79b78,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    });
+    const shock2 = new THREE.Mesh(this.shockTorusGeo, shock2Mat);
+    shock2.rotation.x = Math.PI * 0.5;
+    shock2.position.y = 1.1;
+    g.add(shock2);
+
+    // 3) Wide expanding radial ground dust skirt (16 overlapping low-poly puffs hugging the soil)
+    const skirtPalette = [0xd8c7ad, 0xc7b193, 0xb29876, 0x9b8264];
+    const skirtPuffs = [];
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2 + (seededUnit(id * 7 + i * 19) - 0.5) * 0.35;
+      const mat = new THREE.MeshStandardMaterial({
+        color: skirtPalette[i % skirtPalette.length],
+        flatShading: true,
+        roughness: 0.99,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.0,
+      });
+      const m = new THREE.Mesh(this.lobeGeo, mat);
+      g.add(m);
+      skirtPuffs.push({
+        mesh: m,
+        mat,
+        ang,
+        distMul: 0.42 + seededUnit(id + i * 23) * 0.92,
+        sizeMul: 0.58 + seededUnit(id * 3 + i * 11) * 0.48,
+        liftMul: 0.25 + seededUnit(id * 5 + i * 17) * 0.75,
+        delay: seededUnit(id + i * 31) * 0.04,
+        spin: (seededUnit(id + i * 43) - 0.5) * 1.4,
+      });
+    }
+
+    // 4) Continuous, grounded, billowing dust plume (30 sunlit sand/khaki/taupe puffs — NO air gap!)
+    const dustPalette = [0xe0d2bc, 0xd1be9f, 0xbca584, 0xa38b6b, 0x8b765c];
+    const columnPuffs = [];
+    for (let i = 0; i < 30; i++) {
+      const frac = i / 29; // 0 = crater floor, 0.5 = thick stem, 1 = billowing crown
+      const ang = seededUnit(id * 19 + i * 37) * Math.PI * 2;
+      const isCrown = frac > 0.68;
+      const mat = new THREE.MeshStandardMaterial({
+        color: dustPalette[i % dustPalette.length],
+        flatShading: true,
+        roughness: 0.99,
+        metalness: 0.0,
+        transparent: true,
+        opacity: 0.0,
+      });
+      const m = new THREE.Mesh(this.lobeGeo, mat);
+      g.add(m);
+      columnPuffs.push({
+        mesh: m,
+        mat,
+        ang,
+        frac,
+        isCrown,
+        radialMul: isCrown
+          ? (0.42 + seededUnit(id * 11 + i * 7) * 0.95)
+          : (0.12 + seededUnit(id * 13 + i * 11) * 0.52),
+        riseMul: 0.16 + frac * 1.15 + seededUnit(id * 7 + i * 29) * 0.18,
+        sizeMul: (isCrown ? 0.78 : 0.56 + (1 - frac) * 0.26) + seededUnit(id + i * 41) * 0.42,
+        delay: frac * 0.10 + seededUnit(id * 3 + i * 17) * 0.04,
+        driftX: (seededUnit(id + i * 53) - 0.35) * 1.4,
+        driftZ: (seededUnit(id + i * 59) - 0.45) * 1.2,
+        spin: (seededUnit(id + i * 47) - 0.5) * 1.6,
+      });
+    }
+
+    // 5) Hot propellant & launcher explosion spark streaks blasting outward fast
+    const sparks = [];
+    for (let i = 0; i < 20; i++) {
+      const a = seededUnit(id * 53 + i * 11) * Math.PI * 2;
+      const el = 0.22 + seededUnit(id * 23 + i * 37) * 1.05;
+      const dir = new THREE.Vector3(
+        Math.cos(a) * Math.cos(el),
+        Math.sin(el),
+        Math.sin(a) * Math.cos(el),
+      ).normalize();
+      const sMat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? 0xfef08a : i % 2 === 0 ? 0xff8c1a : 0xff5500,
+        transparent: true,
+        opacity: 1.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      const sm = new THREE.Mesh(this.sparkGeo, sMat);
+      g.add(sm);
+      sparks.push({
+        mesh: sm,
+        mat: sMat,
+        dir,
+        speedMul: 2.0 + seededUnit(id * 7 + i * 43) * 2.5,
+        dropMul: 0.75 + seededUnit(id + i * 17) * 0.9,
+      });
+    }
+
+    // 6) Dense angular dark soil clods, rocks & launcher shrapnel arcing high above the column
+    const shards = [];
+    for (let i = 0; i < 26; i++) {
+      const a = seededUnit(id * 41 + i * 17) * Math.PI * 2;
+      const el = 0.42 + seededUnit(id * 29 + i * 13) * 0.92;
+      const dir = new THREE.Vector3(
+        Math.cos(a) * Math.cos(el),
+        Math.sin(el),
+        Math.sin(a) * Math.cos(el),
+      ).normalize();
+      const isMetal = i % 5 === 0;
+      const shMat = new THREE.MeshStandardMaterial({
+        color: isMetal ? 0x334155 : (i % 3 === 0 ? 0x4b321d : i % 2 === 0 ? 0x6b4728 : 0x57534e),
+        emissive: isMetal ? 0xff6b00 : 0x000000,
+        emissiveIntensity: isMetal ? 0.65 : 0.0,
+        flatShading: true,
+        roughness: isMetal ? 0.45 : 0.95,
+        metalness: isMetal ? 0.65 : 0.0,
+        transparent: true,
+        opacity: 1.0,
+      });
+      const sh = new THREE.Mesh(this.shardGeo, shMat);
+      g.add(sh);
+      shards.push({
+        mesh: sh,
+        mat: shMat,
+        dir,
+        speedMul: 1.6 + seededUnit(id * 13 + i * 31) * 2.3,
+        dropMul: 1.0 + seededUnit(id + i * 23) * 1.1,
+        spinX: (seededUnit(id + i * 7) - 0.5) * 14.0,
+        spinY: (seededUnit(id + i * 11) - 0.5) * 14.0,
+        scale: (isMetal ? 0.55 : 0.35) + seededUnit(id + i * 19) * 0.65,
+      });
+    }
+
+    g.userData = {
+      style: 'sam_dirt',
+      core,
+      halo,
+      shock,
+      shockMat,
+      shock2,
+      shock2Mat,
+      skirtPuffs,
+      columnPuffs,
+      sparks,
+      shards,
+    };
     return g;
   }
 
@@ -560,6 +760,9 @@ export class LowPolyFX {
       if (pt.kind === 'smoke') {
         scale = 0.75 + ageFrac * 2.55;
         this._color.copy(this._colSmoke).lerp(this._colSmokeLight, ageFrac * 0.5);
+      } else if (pt.kind === 'dust') {
+        scale = 0.95 + ageFrac * 3.85;
+        this._color.copy(this._colDirtMid).lerp(this._colDirtDust, Math.min(1, 0.35 + ageFrac * 0.75));
       } else if (pt.kind === 'gunsmoke') {
         scale = 0.12 + ageFrac * 0.18;
         this._color.copy(this._colSmokeLight).multiplyScalar(0.85 + ratio * 0.15);
@@ -617,10 +820,128 @@ export class LowPolyFX {
       const prog = Math.max(0, Math.min(1, 1.0 - ex.timer / Math.max(0.01, ex.maxTimer)));
       const easeOut = 1.0 - Math.pow(1.0 - prog, 2.75);
       const R = ex.radius;
-      const { core, halo, lobes, shock, shockMat, shock2, shock2Mat, sparks, shards, smokePuffs } = g.userData;
       const isCrit = exStyle === 'crit';
       const isBomb = exStyle === 'bomb_blast';
       const isSamDirt = exStyle === 'sam_dirt';
+
+      if (isSamDirt && g.userData.columnPuffs) {
+        const { core, halo, shock, shockMat, shock2, shock2Mat, skirtPuffs, columnPuffs, sparks, shards } = g.userData;
+        const flashP = Math.min(1, prog / 0.085); // ~0.5s sharp ground flash
+        const shockP = Math.min(1, prog / 0.20);  // ~1.15s expanding sandy ground wave
+        const sparkP = Math.min(1, prog / 0.24);  // ~1.4s arcing propellant sparks
+        const clodP = Math.min(1, prog / 0.42);   // ~2.4s ballistic soil clods & shrapnel
+        const flashEase = 1.0 - Math.pow(1.0 - flashP, 2.5);
+        const shockEase = 1.0 - Math.pow(1.0 - shockP, 2.6);
+        const sparkEase = 1.0 - Math.pow(1.0 - sparkP, 2.4);
+        const clodEase = 1.0 - Math.pow(1.0 - clodP, 2.2);
+
+        const flashVal = (1.0 - flashP) * R * 26.0;
+        if (flashVal > bestFlash) {
+          bestFlash = flashVal;
+          bestPos = ex.pos;
+          bestProg = flashP;
+          bestStyle = 'normal';
+        }
+
+        // 1) Brief base detonation flash (no lingering brown sphere!)
+        core.visible = flashP < 1;
+        halo.visible = flashP < 1;
+        if (core.visible) {
+          core.scale.setScalar(R * (0.35 + flashEase * 1.15));
+          core.material.opacity = Math.max(0, 1.0 - flashP);
+          halo.scale.setScalar(R * (0.55 + flashEase * 1.75));
+          halo.material.opacity = Math.max(0, (1.0 - flashP) * 0.72);
+        }
+
+        // 2) Expanding sandy ground shockwave rings
+        shock.visible = shockP < 1;
+        shock2.visible = shockP > 0.12 && shockP < 1;
+        if (shock.visible) {
+          const s1 = R * (0.7 + shockEase * 4.4);
+          shock.scale.set(s1, s1, Math.max(0.2, 1.0 - shockP * 0.72));
+          shockMat.opacity = Math.max(0, (1.0 - shockP) * 0.76);
+        }
+        if (shock2.visible) {
+          const sp2 = Math.min(1, (shockP - 0.12) / 0.88);
+          const s2 = R * (0.5 + (1.0 - Math.pow(1.0 - sp2, 2.2)) * 3.1);
+          shock2.scale.set(s2, s2, Math.max(0.2, 1.0 - sp2 * 0.68));
+          shock2Mat.opacity = Math.max(0, (1.0 - sp2) * 0.58);
+        }
+
+        // 3) Wide radial ground dust skirt hugging the crater & billowing outward
+        for (const sk of skirtPuffs) {
+          const lt = Math.max(0, Math.min(1, (prog - sk.delay) / Math.max(0.1, 1.0 - sk.delay)));
+          const spread = (1.0 - Math.pow(1.0 - lt, 3.0)) * R * 3.4 * sk.distMul;
+          const rise = Math.sin(Math.min(1, lt * 1.5) * Math.PI * 0.5) * R * 1.45 * sk.liftMul;
+          sk.mesh.position.set(
+            Math.cos(sk.ang) * spread + lt * R * 0.45,
+            rise + 0.35,
+            Math.sin(sk.ang) * spread + lt * R * 0.3,
+          );
+          const sc = R * sk.sizeMul * (0.35 + Math.pow(lt, 0.55) * 1.65);
+          sk.mesh.scale.set(sc * 1.25, sc * 0.72, sc * 1.25);
+          sk.mesh.rotation.set(lt * sk.spin, sk.ang + lt * 0.6, 0);
+          const fadeIn = Math.min(1, lt / 0.08);
+          const fadeOut = lt < 0.52 ? 1.0 : Math.max(0, 1.0 - (lt - 0.52) / 0.48);
+          sk.mat.opacity = fadeIn * fadeOut * 0.84;
+        }
+
+        // 4) Towering multi-second billowing sunlit dust column anchored continuously to crater floor (hangs ~5-6s!)
+        for (const cp of columnPuffs) {
+          const lt = Math.max(0, Math.min(1, (prog - cp.delay) / Math.max(0.1, 1.0 - cp.delay)));
+          const riseEase = 1.0 - Math.pow(1.0 - Math.min(1, lt * 1.35), 2.5);
+          const spread = R * cp.radialMul * (0.35 + Math.pow(lt, 0.65) * (cp.isCrown ? 2.2 : 1.35));
+          const y = riseEase * R * 3.15 * cp.riseMul + lt * R * (cp.isCrown ? 0.85 : 0.45) + 0.45;
+          const windX = lt * lt * R * 0.95 * cp.driftX;
+          const windZ = lt * lt * R * 0.8 * cp.driftZ;
+          cp.mesh.position.set(
+            Math.cos(cp.ang + lt * 0.35) * spread + windX,
+            y,
+            Math.sin(cp.ang + lt * 0.35) * spread + windZ,
+          );
+          const puffSc = R * cp.sizeMul * (0.34 + Math.pow(lt, 0.45) * (cp.isCrown ? 1.55 : 1.15));
+          cp.mesh.scale.set(puffSc * 1.1, puffSc * 0.84, puffSc * 1.1);
+          cp.mesh.rotation.set(lt * cp.spin, cp.ang + lt * 0.7, lt * cp.spin * 0.5);
+          const fadeIn = Math.min(1, lt / 0.06);
+          const fadeOut = lt < 0.62 ? 1.0 : Math.max(0, 1.0 - Math.pow((lt - 0.62) / 0.38, 1.3));
+          cp.mat.opacity = fadeIn * fadeOut * (cp.isCrown ? 0.88 : 0.92);
+        }
+
+        // 5) Fast arcing propellant sparks
+        for (const sp of sparks) {
+          sp.mesh.visible = sparkP < 1;
+          if (!sp.mesh.visible) continue;
+          const d = sparkEase * R * 3.6 * sp.speedMul;
+          const drop = sparkP * sparkP * R * 2.3 * sp.dropMul;
+          const px = sp.dir.x * d;
+          const py = sp.dir.y * d - drop + 0.6;
+          const pz = sp.dir.z * d;
+          sp.mesh.position.set(px, py, pz);
+          const vx = sp.dir.x * sp.speedMul * (1.0 - sparkP * 0.55);
+          const vy = sp.dir.y * sp.speedMul * (1.0 - sparkP * 0.55) - sparkP * 2.4 * sp.dropMul;
+          const vz = sp.dir.z * sp.speedMul * (1.0 - sparkP * 0.55);
+          this._tmpVec.set(px + vx, py + vy, pz + vz);
+          sp.mesh.lookAt(g.position.x + this._tmpVec.x, g.position.y + this._tmpVec.y, g.position.z + this._tmpVec.z);
+          sp.mesh.scale.set(1.0, 1.0, Math.max(0.25, (1.0 - sparkP * 0.75) * (0.9 + R * 0.25)));
+          sp.mat.opacity = Math.max(0, 1.0 - sparkP * 1.15);
+        }
+
+        // 6) Tumbling dark soil clods, rocks & metal shrapnel raining down from above
+        for (const sh of shards) {
+          sh.mesh.visible = clodP < 1;
+          if (!sh.mesh.visible) continue;
+          const d = clodEase * R * 2.65 * sh.speedMul;
+          const py = sh.dir.y * d - clodP * clodP * R * 4.8 * sh.dropMul + 1.0;
+          sh.mesh.position.set(sh.dir.x * d, py, sh.dir.z * d);
+          sh.mesh.rotation.set(clodP * sh.spinX, clodP * sh.spinY, clodP * 5.2);
+          sh.mesh.scale.setScalar(R * 0.25 * sh.scale);
+          sh.mat.emissiveIntensity = Math.max(0, (1.0 - clodP * 2.2) * 0.8);
+          sh.mat.opacity = py < -0.5 ? 0 : Math.max(0, 1.0 - Math.max(0, clodP - 0.62) / 0.38);
+        }
+        continue;
+      }
+
+      const { core, halo, lobes, shock, shockMat, shock2, shock2Mat, sparks, shards, smokePuffs } = g.userData;
 
       // Dynamic flash contribution
       const flashVal = (1.0 - Math.min(1, prog * 2.3)) * R * (isCrit ? 30.0 : isBomb ? 32.0 : 24.0);

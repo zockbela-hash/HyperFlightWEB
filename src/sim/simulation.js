@@ -475,33 +475,49 @@ export class GameSimulation {
   }
 
   spawnSamDestructionFx(pos) {
-    this.spawnExplosionFx(pos, 1.9, 0.95, 'sam_dirt');
+    this.spawnExplosionFx(pos, 2.25, 5.8, 'sam_dirt');
+    // Heavy soil clods arcing steep upward & raining back down
+    for (let i = 0; i < 38; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spdH = randRange(2.5, 19.0);
+      this.addParticle(
+        [pos[0] + randRange(-3.2, 3.2), pos[1] + randRange(0.2, 2.0), pos[2] + randRange(-3.2, 3.2)],
+        [Math.cos(ang) * spdH, randRange(18.0, 44.0), Math.sin(ang) * spdH],
+        'dirt',
+        randRange(1.1, 2.2),
+      );
+    }
+    // Long-lived floating khaki dust cloud puffs lingering 3.5-5.8s in the air
     for (let i = 0; i < 28; i++) {
       const ang = randRange(0, Math.PI * 2);
-      const spdH = randRange(3.0, 15.0);
+      const spdH = randRange(1.8, 12.5);
       this.addParticle(
-        [pos[0] + randRange(-2.5, 2.5), pos[1] + randRange(0.2, 1.6), pos[2] + randRange(-2.5, 2.5)],
-        [Math.cos(ang) * spdH, randRange(16.0, 34.0), Math.sin(ang) * spdH],
-        'dirt',
-        randRange(0.9, 1.6),
+        [pos[0] + randRange(-3.5, 3.5), pos[1] + randRange(0.8, 4.5), pos[2] + randRange(-3.5, 3.5)],
+        [Math.cos(ang) * spdH, randRange(4.0, 14.5), Math.sin(ang) * spdH],
+        'dust',
+        randRange(3.2, 5.8),
       );
     }
-    for (let i = 0; i < 8; i++) {
+    // Hot launcher debris chunks
+    for (let i = 0; i < 16; i++) {
       const ang = randRange(0, Math.PI * 2);
-      const spdH = randRange(5.0, 16.0);
+      const spdH = randRange(5.0, 20.0);
       this.addParticle(
         [pos[0], pos[1] + 0.8, pos[2]],
-        [Math.cos(ang) * spdH, randRange(14.0, 28.0), Math.sin(ang) * spdH],
+        [Math.cos(ang) * spdH, randRange(15.0, 32.0), Math.sin(ang) * spdH],
         'debris',
-        randRange(0.75, 1.35),
+        randRange(1.0, 1.9),
       );
     }
-    for (let i = 0; i < 10; i++) {
+    // Brief fiery propellant eruption bursts
+    for (let i = 0; i < 18; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spdH = randRange(3.5, 16.0);
       this.addParticle(
-        [pos[0] + randRange(-2.5, 2.5), pos[1] + 1.0, pos[2] + randRange(-2.5, 2.5)],
-        [randRange(-3.5, 3.5), randRange(6.0, 15.0), randRange(-3.5, 3.5)],
-        'smoke',
-        randRange(1.0, 1.85),
+        [pos[0] + randRange(-1.8, 1.8), pos[1] + randRange(0.6, 2.5), pos[2] + randRange(-1.8, 1.8)],
+        [Math.cos(ang) * spdH, randRange(6.0, 20.0), Math.sin(ang) * spdH],
+        'fire',
+        randRange(0.55, 1.25),
       );
     }
   }
@@ -1984,39 +2000,58 @@ export class GameSimulation {
     if (this.boss && this.boss.dying) {
       const b = this.boss;
       b.destroyTimer = (b.destroyTimer || 0) + dt;
-      const dur = b.destroyDuration || 4.8;
+      const dur = b.destroyDuration || 5.6;
       const dp = Math.min(1, b.destroyTimer / dur);
 
       // Sink down toward the ocean surface while drifting slightly forward
       if (b.pos[1] > 3.2) {
-        const sinkRate = 11.0 + dp * 14.0;
+        const sinkRate = 9.5 + dp * 13.5;
         b.pos[1] = Math.max(3.2, b.pos[1] - sinkRate * dt);
       }
       const driftSpd = (b.speed || 12) * Math.max(0, 1 - dp) * 0.45;
       b.pos[0] += b.fwd[0] * driftSpd * dt;
       b.pos[2] += b.fwd[2] * driftSpd * dt;
 
-      // Impact splash on first ocean contact
+      // Impact splash on first stern ocean contact, then secondary bow splash
+      if (b.pos[1] <= 12.0 && !b.sternSplashed) {
+        b.sternSplashed = true;
+        const stern = vAdd(b.pos, vMul(b.fwd, -16));
+        this.spawnWaterSplash([stern[0], 0.5, stern[2]], false, true);
+        this.waterPlumes.push(createWaterPlume([stern[0], 0, stern[2]], 1.2, 2.5));
+      }
       if (b.pos[1] <= 4.2 && !b.splashed) {
         b.splashed = true;
         this.spawnWaterSplash([b.pos[0], 0.5, b.pos[2]], false, true);
-        this.waterPlumes.push(createWaterPlume([b.pos[0], 0, b.pos[2]], 1.35, 2.8));
+        this.waterPlumes.push(createWaterPlume([b.pos[0], 0, b.pos[2]], 1.45, 3.0));
       }
 
-      // Staggered hull blasts & rising black smoke/fire
+      // Continuous thick black smoke & rising flames along the burning, buckling spine
+      if (Math.random() < 0.75) {
+        const u = randRange(-20, 20);
+        const sp = vAdd(b.pos, vMul(b.fwd, u));
+        this.addParticle(
+          [sp[0] + randRange(-4, 4), sp[1] + randRange(-2, 5), sp[2] + randRange(-4, 4)],
+          [randRange(-3, 3), randRange(6, 16), randRange(-3, 3)],
+          Math.random() < 0.65 ? 'smoke' : 'fire',
+          randRange(1.2, 2.5),
+        );
+      }
+
+      // Staggered hull blasts progressing from stern toward bow
       b.nextBlastT = (b.nextBlastT ?? 0) - dt;
       if (b.nextBlastT <= 0 && !b.finalExploded) {
-        b.nextBlastT = randRange(0.28, 0.48);
-        const u = randRange(-20, 20);
+        b.nextBlastT = randRange(0.26, 0.46);
+        const frontZ = -18 + (1 - Math.min(1, dp * 1.15)) * 36;
+        const u = Math.max(-22, Math.min(22, frontZ + randRange(-10, 10)));
         const bp = vAdd(b.pos, vMul(b.fwd, u));
-        bp[1] += randRange(-1.5, 4.5);
-        this.spawnExplosionFx(bp, randRange(1.1, 1.8), 0.72, 'normal');
+        bp[1] += randRange(-1.5, 4.8);
+        this.spawnExplosionFx(bp, randRange(1.05, 1.85), 0.72, 'normal');
         for (let i = 0; i < 6; i++) {
           this.addParticle(
-            [bp[0] + randRange(-2, 2), bp[1] + randRange(-1, 2), bp[2] + randRange(-2, 2)],
-            [randRange(-3, 3), randRange(8, 18), randRange(-3, 3)],
+            [bp[0] + randRange(-2.5, 2.5), bp[1] + randRange(-1, 2), bp[2] + randRange(-2.5, 2.5)],
+            [randRange(-3.5, 3.5), randRange(8, 19), randRange(-3.5, 3.5)],
             i < 4 ? 'smoke' : 'fire',
-            randRange(1.1, 2.0),
+            randRange(1.2, 2.2),
           );
         }
       }
@@ -2815,6 +2850,11 @@ export class GameSimulation {
         pt.vel[0] *= 1.0 - 0.8 * dt;
         pt.vel[1] -= 26.0 * dt;
         pt.vel[2] *= 1.0 - 0.8 * dt;
+      } else if (pt.kind === 'dust') {
+        const drag = Math.max(0, 1.0 - 1.65 * dt);
+        pt.vel[0] *= drag;
+        pt.vel[1] = pt.vel[1] * Math.max(0, 1.0 - 1.35 * dt) + 1.15 * dt;
+        pt.vel[2] *= drag;
       } else if (pt.kind === 'smoke') {
         pt.vel[0] *= 0.96;
         pt.vel[1] += 2.5 * dt;
@@ -2859,9 +2899,10 @@ export class GameSimulation {
     } else {
       b.dying = true;
       b.destroyTimer = 0.0;
-      b.destroyDuration = 4.8;
-      b.nextBlastT = 0.18;
+      b.destroyDuration = 5.6;
+      b.nextBlastT = 0.16;
       b.finalExploded = false;
+      b.sternSplashed = false;
       b.splashed = false;
       b.hitFlash = 0;
       // Initial ignition blast near the tail revealing the steel skeleton

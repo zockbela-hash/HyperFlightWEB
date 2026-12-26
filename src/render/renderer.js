@@ -672,48 +672,149 @@ export class GameRenderer {
       simToThreeVec3(b.pos, this.bossMesh.position);
       applySimBasis(this.bossMesh, b.right, [0, 1, 0], b.fwd);
 
-      // Hindenburg-style Zeppelin 3-phase crash: burning skin peels away -> steel skeleton -> deflate & collapse!
+      // Organic, irregular Hindenburg collapse: stern-to-bow fire/skin burn wave -> broken-back spine buckle -> asymmetric bay crumpling!
       if (b.kind === 'zeppelin' && b.dying) {
-        const dp = Math.max(0, Math.min(1, (b.destroyTimer || 0) / Math.max(0.1, b.destroyDuration || 4.8)));
+        const dp = Math.max(0, Math.min(1, (b.destroyTimer || 0) / Math.max(0.1, b.destroyDuration || 5.6)));
         const ud = this.bossMesh.userData;
-        // Phase 1 (0..0.52): pitch nose slightly up / tail down (classic Hindenburg), skin burns away revealing steel ribs!
-        const pitchDownTail = Math.sin(Math.min(1, dp * 1.9) * Math.PI * 0.5) * 0.34 * (1 - Math.max(0, dp - 0.65) * 2.2);
-        const rollWobble = Math.sin(sim.timeElapsed * 4.5) * 0.14 * dp;
-        this.bossMesh.rotateX(-pitchDownTail);
+        const bays = ud.bays || [];
+
+        // Overall Hindenburg tail-down pitch as stern loses buoyancy first, then nose follows
+        const tailDrop = Math.sin(Math.min(1, dp * 1.75) * Math.PI * 0.5) * 0.36;
+        const noseCatchUp = dp > 0.55 ? Math.pow((dp - 0.55) / 0.45, 1.35) * 0.28 : 0;
+        const rollWobble = Math.sin(sim.timeElapsed * 3.8) * 0.12 * dp + dp * 0.16;
+        this.bossMesh.rotateX(-(tailDrop - noseCatchUp));
         this.bossMesh.rotateZ(rollWobble);
 
-        // Deflate & crush downward once hitting the water (dp > 0.52)
-        const deflate = dp < 0.45 ? 0 : Math.min(1, (dp - 0.45) / 0.48);
-        if (ud.hullGroup && ud.skinMat) {
-          ud.hullGroup.visible = dp < 0.88;
-          const skinOpacity = Math.max(0, 1.0 - Math.pow(Math.min(1, dp / 0.62), 1.35));
-          ud.skinMat.opacity = skinOpacity;
-          ud.hullGroup.scale.set(1.0 + deflate * 0.18, Math.max(0.12, 1.0 - deflate * 0.88), 1.0 + deflate * 0.08);
+        if (ud.hullGroup) ud.hullGroup.visible = true;
+        if (ud.skeletonGroup) ud.skeletonGroup.visible = true;
+
+        // Per-bay staggered ignition, fabric burn-off, spine sag & irregular buckling deformation
+        const bayCount = bays.length || 1;
+        for (const bay of bays) {
+          const bNorm = bay.idx / Math.max(1, bayCount - 1); // 0 = bow, 1 = stern
+          const burnT = Math.max(0, Math.min(1, (dp - bay.burnDelay) / 0.30));
+          const colT = Math.max(0, Math.min(1, (dp - 0.28 - bay.buckleDelay) / 0.52));
+          const colEase = colT * colT * (3 - 2 * colT); // smooth buckle acceleration
+
+          // Asymmetric broken-back sag wave: stern & mid-aft drop first into a jagged V-break
+          const archBreak = Math.sin(bNorm * Math.PI) * 1.15;
+          const localSag = colEase * (3.2 + archBreak * 4.8 * bay.sagMul + bNorm * 2.4);
+          const localShiftX = colEase * bay.sideDir * (1.1 + bay.seed * 2.8);
+          const localShiftZ = colEase * (bNorm - 0.5) * -3.6; // hull crumples inward lengthwise!
+
+          // Unique asymmetric cross-section collapse per ring (some cave sideways, some crush vertically!)
+          const sx = Math.max(0.28, 1.0 - colEase * (bay.pinchX * 0.58) + Math.sin(colEase * Math.PI) * bay.sideDir * 0.16);
+          const sy = Math.max(0.24, 1.0 - colEase * (0.38 + bay.pinchY * 0.55));
+          const sz = Math.max(0.45, 1.0 - colEase * (0.18 + bay.seed * 0.22));
+          const tiltX = colEase * ((bay.idx - 4.2) * 0.09 + bay.twistMul * 0.24);
+          const tiltY = colEase * bay.sideDir * (0.12 + bay.seed * 0.28);
+          const tiltZ = colEase * (bay.twistMul * 0.52 + Math.sin(sim.timeElapsed * 2.6 + bay.idx) * 0.08);
+
+          // Outer fabric skin peels & shrinks irregularly as fire consumes it stern-first
+          const skinFade = Math.max(0, 1.0 - Math.pow(burnT, 1.15));
+          bay.hullPart.visible = skinFade > 0.03;
+          bay.skinMat.opacity = skinFade;
+          bay.hullPart.position.set(localShiftX, -localSag, bay.baseZ + localShiftZ);
+          bay.hullPart.rotation.set(tiltX, tiltY, tiltZ);
+          const wrinkle = 1.0 + Math.sin(sim.timeElapsed * 11.0 + bay.idx * 2.1) * 0.06 * burnT;
+          bay.hullPart.scale.set(
+            sx * (1.0 - burnT * 0.14) * wrinkle,
+            sy * (1.0 - burnT * 0.18),
+            sz * (1.0 - burnT * 0.10),
+          );
+
+          // Slump cruciform tail fins dramatically sideways into the foam
+          if (bay.tailFins) {
+            bay.tailFins.rotation.set(colEase * 0.42, 0, colEase * 0.68);
+            bay.tailFins.position.y = -colEase * 2.2;
+          }
+
+          // Exposed steel skeleton bay buckles, twists & shears out of alignment!
+          bay.skelPart.position.set(localShiftX, -localSag, bay.baseZ + localShiftZ);
+          bay.skelPart.rotation.set(tiltX, tiltY, tiltZ);
+          bay.skelPart.scale.set(sx, sy, sz);
+
+          // Individual axial girders twist/snap slightly apart
+          for (const gd of bay.girders) {
+            const snapT = Math.max(0, (colT - gd.bendSeed * 0.35) / 0.65);
+            gd.mesh.rotation.set(
+              gd.baseRot.x + snapT * (gd.bendSeed - 0.5) * 0.72,
+              gd.baseRot.y + snapT * (0.5 - gd.bendSeed) * 0.55,
+              gd.baseRot.z,
+            );
+            const bowIn = snapT * (gd.bendSeed > 0.4 ? -0.95 : 0.45);
+            gd.mesh.position.x = gd.baseX + Math.cos(gd.ang) * bowIn;
+            gd.mesh.position.y = gd.baseY + Math.sin(gd.ang) * bowIn;
+          }
+
+          // Hot orange-red steel glow peaking right as each bay burns through
+          const glowWave = Math.sin(Math.min(1, burnT * 0.85 + colT * 0.35) * Math.PI);
+          bay.girderMat.emissive.setHex(colT > 0.65 ? 0x9a3412 : 0xff4500);
+          bay.girderMat.emissiveIntensity = Math.min(1.5, 0.25 + glowWave * 1.15 + Math.sin(sim.timeElapsed * 15.0 + bay.idx * 1.7) * 0.2);
+
+          // Flickering internal fire pocket per bay
+          const firePeak = burnT > 0.04 && colT < 0.92
+            ? Math.sin(Math.min(1, burnT * 1.35) * Math.PI * 0.7) * (1.0 - colT * 0.72)
+            : 0;
+          bay.fireMat.opacity = Math.max(0, firePeak * (0.48 + Math.sin(sim.timeElapsed * 20.0 + bay.idx * 3.1) * 0.24));
+          const fPulse = 0.75 + Math.sin(sim.timeElapsed * 16.0 + bay.idx * 2.3) * 0.28;
+          bay.fireMesh.scale.set(fPulse, fPulse * (1.0 + colEase * 0.2), fPulse);
         }
-        if (ud.skeletonGroup) {
-          ud.skeletonGroup.visible = true;
-          ud.skeletonGroup.scale.set(1.0 + deflate * 0.08, Math.max(0.28, 1.0 - deflate * 0.72), 1.0);
-          ud.skeletonGroup.position.y = -deflate * 3.8;
+
+        // 4 Engine nacelles droop & twist unevenly as outrigger struts buckle
+        for (const nc of (ud.nacelles || [])) {
+          const nt = Math.max(0, Math.min(1, (dp - 0.18 - nc.seed * 0.22) / 0.55));
+          const ne = nt * nt;
+          nc.group.position.set(
+            nc.baseX + nc.side * ne * 1.4,
+            nc.baseY - ne * (3.2 + nc.seed * 4.5),
+            nc.baseZ + ne * (nc.seed - 0.4) * 2.6,
+          );
+          nc.group.rotation.set(ne * (0.4 + nc.seed * 0.5), ne * nc.side * 0.35, -nc.side * ne * (0.55 + nc.seed * 0.65));
         }
-        if (ud.girderMat) {
-          ud.girderMat.emissive.setHex(0xff4500);
-          ud.girderMat.emissiveIntensity = Math.min(1.3, 0.35 + Math.sin(sim.timeElapsed * 14.0) * 0.25 + dp * 0.65);
+
+        // Command gondola tilts & separates slightly beneath the collapsing keel
+        if (ud.gondolaGroup) {
+          const gt = Math.max(0, Math.min(1, (dp - 0.25) / 0.65));
+          ud.gondolaGroup.position.set(Math.sin(sim.timeElapsed * 3.1) * gt * 0.9, -10.8 - gt * gt * 3.4, -3.5);
+          ud.gondolaGroup.rotation.set(gt * 0.26, gt * 0.14, gt * 0.32);
         }
-        if (ud.fireCore && ud.fireCoreMat) {
-          const coreVis = dp < 0.85 ? Math.sin(Math.min(1, dp / 0.85) * Math.PI) : 0;
-          ud.fireCoreMat.opacity = coreVis * (0.55 + Math.sin(sim.timeElapsed * 22.0) * 0.2);
-          ud.fireCore.scale.set(1.0 - deflate * 0.3, Math.max(0.25, 1.0 - deflate * 0.7), 1.0);
-        }
-      } else if (b.kind === 'zeppelin' && this.bossMesh.userData.skeletonGroup) {
+      } else if (b.kind === 'zeppelin' && this.bossMesh.userData.bays) {
+        // Pre-death battle damage: expose only scorched aft bays instead of making entire hull transparent!
         const ud = this.bossMesh.userData;
-        ud.skeletonGroup.visible = b.hp < b.maxHp * 0.55;
-        if (ud.hullGroup && ud.skinMat) {
-          ud.hullGroup.visible = true;
-          ud.hullGroup.scale.set(1, 1, 1);
-          ud.skinMat.opacity = b.hp < b.maxHp * 0.45 ? 0.78 : 1.0;
+        const damaged = b.hp < b.maxHp * 0.55;
+        const critDmg = b.hp < b.maxHp * 0.32;
+        ud.skeletonGroup.visible = damaged;
+        for (const bay of ud.bays) {
+          const isScorched = (damaged && bay.idx >= 6) || (critDmg && bay.idx >= 4);
+          bay.hullPart.visible = true;
+          bay.hullPart.position.set(0, 0, bay.baseZ);
+          bay.hullPart.rotation.set(0, 0, 0);
+          bay.hullPart.scale.set(1, 1, 1);
+          bay.skelPart.position.set(0, 0, bay.baseZ);
+          bay.skelPart.rotation.set(0, 0, 0);
+          bay.skelPart.scale.set(1, 1, 1);
+          bay.skinMat.opacity = isScorched ? (critDmg && bay.idx >= 6 ? 0.58 : 0.78) : 1.0;
+          bay.girderMat.emissiveIntensity = isScorched ? 0.45 : 0.0;
+          bay.fireMat.opacity = isScorched ? (0.20 + Math.sin(sim.timeElapsed * 14.0 + bay.idx) * 0.08) : 0.0;
+          if (bay.tailFins) {
+            bay.tailFins.rotation.set(0, 0, 0);
+            bay.tailFins.position.y = 0;
+          }
+          for (const gd of bay.girders) {
+            gd.mesh.position.x = gd.baseX;
+            gd.mesh.position.y = gd.baseY;
+            gd.mesh.rotation.copy(gd.baseRot);
+          }
         }
-        if (ud.girderMat) ud.girderMat.emissiveIntensity = b.hp < b.maxHp * 0.45 ? 0.35 : 0.0;
-        if (ud.fireCoreMat) ud.fireCoreMat.opacity = b.hp < b.maxHp * 0.35 ? 0.22 : 0.0;
+        for (const nc of (ud.nacelles || [])) {
+          nc.group.position.set(nc.baseX, nc.baseY, nc.baseZ);
+          nc.group.rotation.set(0, 0, 0);
+        }
+        if (ud.gondolaGroup) {
+          ud.gondolaGroup.position.set(0, -10.8, -3.5);
+          ud.gondolaGroup.rotation.set(0, 0, 0);
+        }
       }
 
       if (this.bossMesh.userData.mastBar) {
@@ -1279,25 +1380,44 @@ export class GameRenderer {
         this._vsSeenExplosions.add(ex.id);
         const isSamDirt = ex.style === 'sam_dirt';
         const isBomb = ex.style === 'bomb_blast';
-        const cnt = Math.min(isSamDirt ? 34 : 26, Math.floor((isSamDirt ? 12 : 8) * (ex.radius || 2.4)));
-        for (let i = 0; i < cnt; i++) {
-          const ang = Math.random() * Math.PI * 2;
-          const el = isSamDirt
-            ? Math.random() * Math.PI * 0.42 + 0.35
-            : (Math.random() - 0.35) * Math.PI * 0.7;
-          const spd = isSamDirt ? (10 + Math.random() * 24) : (8 + Math.random() * 22);
-          const r = Math.random();
-          const kind = isSamDirt
-            ? (r < 0.65 ? 'dirt' : r < 0.85 ? 'smoke' : 'fire')
-            : isBomb
+        if (isSamDirt) {
+          for (let i = 0; i < 30; i++) {
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 2.5 + Math.random() * 17;
+            this._addVsParticle(ex.pos, [Math.cos(ang) * spd, 18 + Math.random() * 24, Math.sin(ang) * spd], 'dirt', 1.1 + Math.random() * 1.1);
+          }
+          for (let i = 0; i < 26; i++) {
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 1.6 + Math.random() * 11;
+            this._addVsParticle(
+              [ex.pos[0] + (Math.random() - 0.5) * 5, ex.pos[1] + 0.8 + Math.random() * 3.5, ex.pos[2] + (Math.random() - 0.5) * 5],
+              [Math.cos(ang) * spd, 4.0 + Math.random() * 10.5, Math.sin(ang) * spd],
+              'dust',
+              3.2 + Math.random() * 2.6,
+            );
+          }
+          for (let i = 0; i < 14; i++) {
+            const ang = Math.random() * Math.PI * 2;
+            const spd = 4 + Math.random() * 16;
+            this._addVsParticle(ex.pos, [Math.cos(ang) * spd, 8 + Math.random() * 20, Math.sin(ang) * spd], i % 2 === 0 ? 'fire' : 'debris', 0.65 + Math.random() * 1.1);
+          }
+        } else {
+          const cnt = Math.min(26, Math.floor(8 * (ex.radius || 2.4)));
+          for (let i = 0; i < cnt; i++) {
+            const ang = Math.random() * Math.PI * 2;
+            const el = (Math.random() - 0.35) * Math.PI * 0.7;
+            const spd = 8 + Math.random() * 22;
+            const r = Math.random();
+            const kind = isBomb
               ? (r < 0.38 ? 'fire' : r < 0.78 ? 'smoke' : 'debris')
               : (r < 0.45 ? 'fire' : r < 0.78 ? 'smoke' : 'debris');
-          this._addVsParticle(
-            ex.pos,
-            [Math.cos(ang) * Math.cos(el) * spd, Math.sin(el) * spd + (isSamDirt ? 8 : 4), Math.sin(ang) * Math.cos(el) * spd],
-            kind,
-            (isSamDirt ? 0.85 : 0.55) + Math.random() * 0.85,
-          );
+            this._addVsParticle(
+              ex.pos,
+              [Math.cos(ang) * Math.cos(el) * spd, Math.sin(el) * spd + 4, Math.sin(ang) * Math.cos(el) * spd],
+              kind,
+              0.55 + Math.random() * 0.85,
+            );
+          }
         }
         if (ex.pos[1] < 6.0 && !isSamDirt) {
           const surf = getSurfaceType(ex.pos[0], ex.pos[2]);
@@ -1319,6 +1439,11 @@ export class GameRenderer {
       pt.life -= frameDt;
       if (pt.kind === 'splash' || pt.kind === 'debris' || pt.kind === 'dirt') {
         pt.vel[1] -= 25.0 * frameDt;
+      } else if (pt.kind === 'dust') {
+        const drag = Math.max(0, 1.0 - 1.65 * frameDt);
+        pt.vel[0] *= drag;
+        pt.vel[1] = pt.vel[1] * Math.max(0, 1.0 - 1.35 * frameDt) + 1.15 * frameDt;
+        pt.vel[2] *= drag;
       } else if (pt.kind === 'smoke') {
         pt.vel[0] *= 0.96;
         pt.vel[1] += 2.2 * frameDt;

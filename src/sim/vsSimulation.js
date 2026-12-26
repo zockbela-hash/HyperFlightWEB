@@ -428,21 +428,36 @@ export class VSSimulation {
   }
 
   spawnExplosion(pos, scale = 1.0, duration = 0.65, style = 'normal') {
-    this.explosions.push(createExplosion(pos, 2.4 * scale, duration, style));
-    const count = Math.min(style === 'sam_dirt' ? 28 : 18, Math.floor((style === 'sam_dirt' ? 11 : 7) * scale));
+    const finalDur = style === 'sam_dirt' ? Math.max(5.8, duration) : duration;
+    this.explosions.push(createExplosion(pos, 2.4 * scale, finalDur, style));
+    if (style === 'sam_dirt') {
+      for (let i = 0; i < 22; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = randRange(3, 18);
+        this.addParticle(pos, [Math.cos(a) * spd, randRange(18, 42), Math.sin(a) * spd], 'dirt', randRange(1.1, 2.2));
+      }
+      for (let i = 0; i < 20; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = randRange(1.8, 11.5);
+        this.addParticle(pos, [Math.cos(a) * spd, randRange(4, 14), Math.sin(a) * spd], 'dust', randRange(3.2, 5.8));
+      }
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = randRange(4, 16);
+        this.addParticle(pos, [Math.cos(a) * spd, randRange(6, 20), Math.sin(a) * spd], i % 2 === 0 ? 'fire' : 'debris', randRange(0.6, 1.4));
+      }
+      return;
+    }
+    const count = Math.min(18, Math.floor(7 * scale));
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const el = style === 'sam_dirt' ? randRange(0.35, 1.25) : randRange(-0.5, 1.1);
-      const spd = randRange(style === 'sam_dirt' ? 10 : 6, (style === 'sam_dirt' ? 30 : 22) * Math.min(2, scale));
-      const r = Math.random();
-      const kind = style === 'sam_dirt'
-        ? (r < 0.65 ? 'dirt' : r < 0.85 ? 'smoke' : 'fire')
-        : (r < 0.55 ? 'fire' : 'smoke');
+      const el = randRange(-0.5, 1.1);
+      const spd = randRange(6, 22 * Math.min(2, scale));
       this.addParticle(
         pos,
-        [Math.cos(a) * Math.cos(el) * spd, Math.sin(el) * spd + (style === 'sam_dirt' ? 8 : 3), Math.sin(a) * Math.cos(el) * spd],
-        kind,
-        randRange(0.45, style === 'sam_dirt' ? 1.55 : 1.1),
+        [Math.cos(a) * Math.cos(el) * spd, Math.sin(el) * spd + 3, Math.sin(a) * Math.cos(el) * spd],
+        Math.random() < 0.55 ? 'fire' : 'smoke',
+        randRange(0.45, 1.1),
       );
     }
   }

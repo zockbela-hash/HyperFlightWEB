@@ -782,114 +782,230 @@ export function createSAMModel() {
   return g;
 }
 
-/** Boss 1: Kampf-Zeppelin "GOLIATH" — ribbed hull, steel internal skeleton (for Hindenburg crash!), 4 outrigger props, gondola & turrets. */
+/** Boss 1: Kampf-Zeppelin "GOLIATH" — 9 independent buckling bays with steel ribs, cross-bracing, per-bay skin panels & fire pockets for organic Hindenburg collapse. */
 export function createZeppelinBossModel() {
   const g = new THREE.Group();
   const mat = createFacetMaterial({ roughness: 0.52, metalness: 0.2 });
   const darkMat = createFacetMaterial({ roughness: 0.45, metalness: 0.4 });
 
-  // Outer fabric envelope group (burns away & deflates during Hindenburg crash!)
   const hullGroup = new THREE.Group();
-  const skinMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
-    roughness: 0.52,
-    metalness: 0.18,
-    transparent: true,
-    opacity: 1.0,
-  });
-
-  // Finer faceted ellipsoid hull (length 52, radius 9.5)
-  const hullGeo = new THREE.IcosahedronGeometry(1.0, 2);
-  hullGeo.scale(9.5, 9.5, 26.0);
-  facetize(hullGeo, 0xd8dee9, 0.045, 10);
-  const hull = new THREE.Mesh(hullGeo, skinMat);
-  addSubtleTriEdges(hull, 0.16, 0x1e293b);
-  hullGroup.add(hull);
-
-  // Structural rib bands & iconic red stripes
-  for (const bz of [-16.0, -8.0, 0.0, 8.0, 16.0]) {
-    const uNorm = bz / 26.0;
-    const r = 9.5 * Math.sqrt(Math.max(0.15, 1.0 - uNorm * uNorm));
-    const isRed = Math.abs(bz) === 8.0;
-    const bandGeo = new THREE.CylinderGeometry(r + 0.15, r + 0.15, isRed ? 3.2 : 1.0, 14);
-    bandGeo.rotateX(Math.PI / 2);
-    facetize(bandGeo, isRed ? 0xdc2626 : 0x64748b, 0.04, 15 + bz);
-    const band = new THREE.Mesh(bandGeo, skinMat);
-    band.position.z = bz;
-    hullGroup.add(band);
-  }
-  g.add(hullGroup);
-
-  // Internal riveted steel rigid skeleton (revealed as outer skin burns away during destruction!)
   const skeletonGroup = new THREE.Group();
   skeletonGroup.visible = false;
+
   const girderMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
     emissive: 0x7c2d12,
     emissiveIntensity: 0.0,
     flatShading: true,
-    roughness: 0.55,
-    metalness: 0.72,
+    roughness: 0.52,
+    metalness: 0.76,
   });
-  // 11 circular structural ring frames along the airship hull
-  for (let i = 0; i < 11; i++) {
-    const bz = -21.0 + i * 4.2;
-    const uNorm = bz / 26.0;
-    const r = Math.max(2.2, 9.05 * Math.sqrt(Math.max(0.06, 1.0 - uNorm * uNorm)));
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.28, 5, 12), girderMat);
-    ring.position.z = bz;
-    skeletonGroup.add(ring);
+
+  // 9 axial structural bays from bow (bay 0, z = -22) to stern (bay 8, z = +22)
+  const BAY_COUNT = 9;
+  const HALF_LEN = 26.0;
+  const MAX_R = 9.5;
+  const zStations = [];
+  for (let i = 0; i <= BAY_COUNT; i++) {
+    zStations.push(-23.5 + (i / BAY_COUNT) * 47.0);
   }
-  // 10 longitudinal steel stringer girders running nose to tail
-  for (let j = 0; j < 10; j++) {
-    const ang = (j / 10) * Math.PI * 2;
-    const pts = [];
-    for (let s = 0; s <= 8; s++) {
-      const bz = -23.0 + (s / 8) * 46.0;
-      const uNorm = bz / 26.0;
-      const r = Math.max(1.4, 9.0 * Math.sqrt(Math.max(0.04, 1.0 - uNorm * uNorm)));
-      pts.push(new THREE.Vector3(Math.cos(ang) * r, Math.sin(ang) * r, bz));
+  const radiusAt = (z) => {
+    const u = Math.max(-0.98, Math.min(0.98, z / HALF_LEN));
+    return Math.max(1.5, MAX_R * Math.sqrt(Math.max(0.04, 1.0 - u * u)));
+  };
+
+  const bays = [];
+  const hitMeshes = [];
+  let repSkinMat = null;
+  let repFireMat = null;
+  let repFireMesh = null;
+
+  for (let i = 0; i < BAY_COUNT; i++) {
+    const z0 = zStations[i];
+    const z1 = zStations[i + 1];
+    const zm = (z0 + z1) * 0.5;
+    const dz = z1 - z0;
+    const r0 = radiusAt(z0);
+    const r1 = radiusAt(z1);
+    const rm = (r0 + r1) * 0.5;
+    const isRed = i === 2 || i === 6;
+    const isStripe = i === 4;
+    const isBow = i === 0;
+    const isTail = i === BAY_COUNT - 1;
+
+    // Deterministic irregular collapse traits per bay
+    const s1 = Math.sin((i + 1) * 12.9898) * 43758.5453;
+    const s2 = Math.sin((i + 1) * 78.233) * 19341.123;
+    const s3 = Math.sin((i + 1) * 39.425) * 28471.719;
+    const rnd1 = s1 - Math.floor(s1);
+    const rnd2 = s2 - Math.floor(s2);
+    const rnd3 = s3 - Math.floor(s3);
+
+    // Outer fabric skin section (burns off independently from stern -> bow)
+    const hullPart = new THREE.Group();
+    hullPart.position.set(0, 0, zm);
+    const baySkinMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      flatShading: true,
+      roughness: 0.55,
+      metalness: 0.14,
+      transparent: true,
+      opacity: 1.0,
+      side: THREE.DoubleSide,
+    });
+    if (!repSkinMat) repSkinMat = baySkinMat;
+
+    const segGeo = new THREE.CylinderGeometry(r0, r1, dz + 0.35, 12, 1, false);
+    segGeo.rotateX(Math.PI / 2);
+    const skinColor = isRed ? 0xdc2626 : isStripe ? 0x94a3b8 : 0xd8dee9;
+    facetize(segGeo, skinColor, 0.05, 10 + i * 7);
+    const segMesh = new THREE.Mesh(segGeo, baySkinMat);
+    addSubtleTriEdges(segMesh, 0.16, 0x1e293b);
+    hullPart.add(segMesh);
+    hitMeshes.push(segMesh);
+
+    // Rib seam ring on outer hull
+    const bandGeo = new THREE.CylinderGeometry(rm + 0.14, rm + 0.14, isRed ? 1.8 : 0.65, 12);
+    bandGeo.rotateX(Math.PI / 2);
+    facetize(bandGeo, isRed ? 0xb91c1c : 0x64748b, 0.04, 50 + i);
+    const band = new THREE.Mesh(bandGeo, baySkinMat);
+    hullPart.add(band);
+
+    // Tail fins attached to stern bay (bay 8) so they slump with the burning tail
+    let tailFins = null;
+    if (isTail) {
+      tailFins = new THREE.Group();
+      tailFins.position.set(0, 0, -1.5);
+      const finH = new THREE.Mesh(facetize(new THREE.BoxGeometry(22.0, 0.9, 10.2), 0xb91c1c, 0.05, 31), baySkinMat);
+      const finV = new THREE.Mesh(facetize(new THREE.BoxGeometry(0.9, 22.0, 10.2), 0xb91c1c, 0.05, 32), baySkinMat);
+      addSubtleTriEdges(finH, 0.18, 0xffffff);
+      addSubtleTriEdges(finV, 0.18, 0xffffff);
+      tailFins.add(finH, finV);
+      hullPart.add(tailFins);
     }
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const beam = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.22, 4, false), girderMat);
-    skeletonGroup.add(beam);
+
+    // Metallic nose cone & mooring spire attached to bow bay (bay 0)
+    if (isBow) {
+      const spire = new THREE.Mesh(facetize(new THREE.ConeGeometry(r0 * 0.62, 5.2, 6), 0xfbbf24, 0.05, 22), mat);
+      spire.rotation.x = -Math.PI / 2;
+      spire.position.z = -dz * 0.5 - 1.8;
+      hullPart.add(spire);
+    }
+    hullGroup.add(hullPart);
+
+    // Internal steel rigid skeleton bay (ring frame + spoked cross-bracing + 10 girder struts + fire pocket)
+    const skelPart = new THREE.Group();
+    skelPart.position.set(0, 0, zm);
+
+    // Individual ring frame slightly darkened/scorched variety
+    const bayGirderMat = girderMat.clone();
+    const ringR = Math.max(1.8, rm * 0.95);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(ringR, 0.28, 5, 11), bayGirderMat);
+    skelPart.add(ring);
+
+    // Secondary thinner aft ring for crisp lattice silhouette
+    const ringBack = new THREE.Mesh(new THREE.TorusGeometry(Math.max(1.5, r1 * 0.92), 0.18, 4, 10), bayGirderMat);
+    ringBack.position.z = dz * 0.48;
+    skelPart.add(ringBack);
+
+    // Internal radial cross-brace struts (spoked Zeppelin bulkhead)
+    const spokeCount = i % 2 === 0 ? 4 : 3;
+    for (let k = 0; k < spokeCount; k++) {
+      const ang = (k / spokeCount) * Math.PI + (rnd1 * 0.25);
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.18, ringR * 1.92, 0.18), bayGirderMat);
+      spoke.rotation.z = ang;
+      skelPart.add(spoke);
+    }
+
+    // 10 axial longitudinal girder segments spanning this bay (can shear & bend independently!)
+    const girders = [];
+    for (let j = 0; j < 10; j++) {
+      const ang = (j / 10) * Math.PI * 2;
+      const gLen = Math.hypot(dz + 0.5, r1 - r0);
+      const gMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, gLen), bayGirderMat);
+      gMesh.position.set(Math.cos(ang) * rm * 0.94, Math.sin(ang) * rm * 0.94, 0);
+      const slope = Math.atan2(r1 - r0, dz);
+      gMesh.rotation.set(
+        -Math.sin(ang) * slope,
+        Math.cos(ang) * slope,
+        ang,
+      );
+      skelPart.add(gMesh);
+      girders.push({
+        mesh: gMesh,
+        baseX: gMesh.position.x,
+        baseY: gMesh.position.y,
+        baseRot: gMesh.rotation.clone(),
+        ang,
+        bendSeed: Math.sin((i * 13 + j * 7) * 9.73) * 0.5 + 0.5,
+      });
+    }
+
+    // Individual internal fire pocket inside this bay
+    const fireMat = new THREE.MeshBasicMaterial({
+      color: i >= 5 ? 0xff7b00 : 0xff4d00,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const fireGeo = new THREE.IcosahedronGeometry(ringR * 0.54, 1);
+    fireGeo.scale(1.0, 0.92, dz * 0.14 + 0.55);
+    const fireMesh = new THREE.Mesh(fireGeo, fireMat);
+    skelPart.add(fireMesh);
+    if (!repFireMat) {
+      repFireMat = fireMat;
+      repFireMesh = fireMesh;
+    }
+
+    skeletonGroup.add(skelPart);
+
+    bays.push({
+      idx: i,
+      hullPart,
+      skelPart,
+      tailFins,
+      skinMat: baySkinMat,
+      girderMat: bayGirderMat,
+      fireMesh,
+      fireMat,
+      girders,
+      baseZ: zm,
+      radius: rm,
+      isBow,
+      isTail,
+      seed: rnd1,
+      sideDir: rnd2 > 0.5 ? 1 : -1,
+      twistMul: (rnd3 - 0.5) * 1.45,
+      pinchX: 0.25 + rnd1 * 0.55,
+      pinchY: 0.14 + rnd2 * 0.42,
+      sagMul: 0.65 + rnd3 * 0.85,
+      burnDelay: (BAY_COUNT - 1 - i) * 0.055 + (rnd2 - 0.5) * 0.04,
+      buckleDelay: (i >= 5 ? (i - 5) * 0.04 : (5 - i) * 0.075) + rnd1 * 0.08,
+    });
   }
-  // Glowing internal hydrogen fire core
-  const fireCoreMat = new THREE.MeshBasicMaterial({
-    color: 0xff6b00,
-    transparent: true,
-    opacity: 0.0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const fireCoreGeo = new THREE.IcosahedronGeometry(1.0, 1);
-  fireCoreGeo.scale(6.8, 6.2, 18.5);
-  const fireCore = new THREE.Mesh(fireCoreGeo, fireCoreMat);
-  skeletonGroup.add(fireCore);
+
+  g.add(hullGroup);
   g.add(skeletonGroup);
 
-  // Metallic bow mooring ring & spire
-  const spire = new THREE.Mesh(facetize(new THREE.ConeGeometry(2.2, 5.2, 6), 0xfbbf24, 0.05, 22), mat);
-  spire.rotation.x = -Math.PI / 2;
-  spire.position.z = -27.2;
-  g.add(spire);
-
-  // 4 Side engine nacelles with spinning propellers on outriggers
+  // 4 Side engine nacelles with spinning propellers (wrapped so they tilt/tear loose during collapse)
   const rotors = [];
+  const nacelles = [];
   for (const side of [-1, 1]) {
     for (const pz of [-5.5, 7.5]) {
+      const nacGroup = new THREE.Group();
+      nacGroup.position.set(side * 9.6, -2.5, pz);
+
       const strut = new THREE.Mesh(facetize(new THREE.BoxGeometry(3.4, 0.7, 1.2), 0x475569, 0.04, 24), darkMat);
-      strut.position.set(side * 9.6, -2.5, pz);
-      g.add(strut);
+      nacGroup.add(strut);
 
       const pod = new THREE.Mesh(facetize(new THREE.CylinderGeometry(1.1, 1.2, 4.6, 7), 0x334155, 0.05, 25), darkMat);
       pod.rotation.x = Math.PI / 2;
-      pod.position.set(side * 11.4, -2.5, pz);
-      g.add(pod);
+      pod.position.set(side * 1.8, 0, 0);
+      nacGroup.add(pod);
 
       const prop = new THREE.Group();
-      prop.position.set(side * 11.4, -2.5, pz - 2.45);
+      prop.position.set(side * 1.8, 0, -2.45);
       for (let b = 0; b < 3; b++) {
         const blade = new THREE.Mesh(
           facetize(new THREE.BoxGeometry(0.42, 3.6, 0.14), 0xfbbf24, 0.04, 27),
@@ -898,32 +1014,35 @@ export function createZeppelinBossModel() {
         blade.rotation.z = (b * Math.PI * 2) / 3;
         prop.add(blade);
       }
-      g.add(prop);
+      nacGroup.add(prop);
+      g.add(nacGroup);
       rotors.push(prop);
+      nacelles.push({
+        group: nacGroup,
+        side,
+        baseX: side * 9.6,
+        baseY: -2.5,
+        baseZ: pz,
+        seed: (side + 2) * 0.37 + (pz + 10) * 0.05,
+      });
     }
   }
 
-  // Braced cruciform red tail fins
-  const finH = new THREE.Mesh(facetize(new THREE.BoxGeometry(22.0, 0.9, 10.2), 0xb91c1c, 0.05, 31), skinMat);
-  finH.position.z = 19.5;
-  const finV = new THREE.Mesh(facetize(new THREE.BoxGeometry(0.9, 22.0, 10.2), 0xb91c1c, 0.05, 32), skinMat);
-  finV.position.z = 19.5;
-  addSubtleTriEdges(finH, 0.18, 0xffffff);
-  addSubtleTriEdges(finV, 0.18, 0xffffff);
-  hullGroup.add(finH, finV);
-
-  // Armored command gondola underneath with glowing windows
+  // Armored command gondola underneath with glowing windows (separate group for crash tilt)
+  const gondolaGroup = new THREE.Group();
+  gondolaGroup.position.set(0, -10.8, -3.5);
   const gondola = new THREE.Mesh(facetize(new THREE.BoxGeometry(4.6, 3.4, 14.0), 0x334155, 0.06, 40), darkMat);
-  gondola.position.set(0, -10.8, -3.5);
   addSubtleTriEdges(gondola, 0.25, 0xfbbf24);
-  g.add(gondola);
+  gondolaGroup.add(gondola);
+  hitMeshes.push(gondola);
 
   const win = new THREE.Mesh(
     new THREE.BoxGeometry(4.8, 1.0, 9.2),
     new THREE.MeshBasicMaterial({ color: 0xffe066 }),
   );
-  win.position.set(0, -10.4, -5.0);
-  g.add(win);
+  win.position.set(0, 0.4, -1.5);
+  gondolaGroup.add(win);
+  g.add(gondolaGroup);
 
   // 3 Articulated Under-Hull Flak Turrets matching sim offsets (-10.5, -2.0, 7.5 -> mirrored Z)
   const turretDefs = [
@@ -963,13 +1082,16 @@ export function createZeppelinBossModel() {
   }
 
   g.userData = {
-    hitMeshes: [hull, gondola],
+    hitMeshes,
     hullGroup,
-    skinMat,
+    skinMat: repSkinMat,
     skeletonGroup,
     girderMat,
-    fireCore,
-    fireCoreMat,
+    fireCore: repFireMesh,
+    fireCoreMat: repFireMat,
+    bays,
+    nacelles,
+    gondolaGroup,
     rotors,
     turrets,
   };
