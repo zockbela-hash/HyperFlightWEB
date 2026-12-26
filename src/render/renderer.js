@@ -127,8 +127,39 @@ export class GameRenderer {
 
     this.perfMode = false;
     this.lastVsLocal = null;
+    this._origEmissive = new WeakMap();
 
     this.resize(window.innerWidth, window.innerHeight);
+  }
+
+  /** Applies/restores emissive hit-flash safely per MATERIAL instance (fixes enemies getting stuck white!). */
+  setEntityHitFlash(rootMesh, flashOn, flashHex = 0xffffff, flashIntensity = 0.65) {
+    if (!rootMesh) return;
+    if (!flashOn && !rootMesh.userData._flashing) return;
+    rootMesh.userData._flashing = flashOn;
+    rootMesh.traverse((child) => {
+      if (!child.isMesh || !child.material || child.material === this.weakspotMat) return;
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const mat of mats) {
+        if (!mat || !('emissive' in mat)) continue;
+        if (!this._origEmissive.has(mat)) {
+          this._origEmissive.set(mat, {
+            hex: mat.emissive.getHex(),
+            intensity: mat.emissiveIntensity,
+          });
+        }
+        if (flashOn) {
+          mat.emissive.setHex(flashHex);
+          mat.emissiveIntensity = flashIntensity;
+        } else {
+          const orig = this._origEmissive.get(mat);
+          if (orig) {
+            mat.emissive.setHex(orig.hex);
+            mat.emissiveIntensity = orig.intensity;
+          }
+        }
+      }
+    });
   }
 
   setPerformanceMode(enabled) {
@@ -615,26 +646,8 @@ export class GameRenderer {
       // Super-HUD-Cockpit random 3D weakspot highlight
       this.applyWeakspotHighlight(m, e, weakspotTier, sim.timeElapsed);
 
-      // Hit flash visual feedback (only traverse when actually flashing or clearing!)
-      const flashOn = e.hitFlash > 0;
-      if (flashOn || m.userData._flashing) {
-        m.userData._flashing = flashOn;
-        m.traverse((child) => {
-          if (child.isMesh && child.material && 'emissive' in child.material) {
-            if (child.userData._origEmHex === undefined) {
-              child.userData._origEmHex = child.material.emissive.getHex();
-              child.userData._origEmInt = child.material.emissiveIntensity;
-            }
-            if (flashOn) {
-              child.material.emissive.setHex(0xffffff);
-              child.material.emissiveIntensity = 0.65;
-            } else {
-              child.material.emissive.setHex(child.userData._origEmHex);
-              child.material.emissiveIntensity = child.userData._origEmInt;
-            }
-          }
-        });
-      }
+      // Hit flash visual feedback (material-safe WeakMap prevents permanent white stuck state!)
+      this.setEntityHitFlash(m, e.hitFlash > 0, 0xffffff, 0.65);
     }
     for (const [id, m] of this.enemyMeshes.entries()) {
       if (!activeEnemies.has(id)) {
@@ -644,8 +657,8 @@ export class GameRenderer {
       }
     }
 
-    // Super-Boss
-    if (sim.boss && sim.boss.alive) {
+    // Super-Boss (also stays visible during Goliath's Hindenburg-style destruction sequence!)
+    if (sim.boss && (sim.boss.alive || sim.boss.dying)) {
       const b = sim.boss;
       if (this.bossId !== b.id) {
         if (this.bossMesh) {
@@ -658,12 +671,58 @@ export class GameRenderer {
       }
       simToThreeVec3(b.pos, this.bossMesh.position);
       applySimBasis(this.bossMesh, b.right, [0, 1, 0], b.fwd);
+
+      // Hindenburg-style Zeppelin 3-phase crash: burning skin peels away -> steel skeleton -> deflate & collapse!
+      if (b.kind === 'zeppelin' && b.dying) {
+        const dp = Math.max(0, Math.min(1, (b.destroyTimer || 0) / Math.max(0.1, b.destroyDuration || 4.8)));
+        const ud = this.bossMesh.userData;
+        // Phase 1 (0..0.52): pitch nose slightly up / tail down (classic Hindenburg), skin burns away revealing steel ribs!
+        const pitchDownTail = Math.sin(Math.min(1, dp * 1.9) * Math.PI * 0.5) * 0.34 * (1 - Math.max(0, dp - 0.65) * 2.2);
+        const rollWobble = Math.sin(sim.timeElapsed * 4.5) * 0.14 * dp;
+        this.bossMesh.rotateX(-pitchDownTail);
+        this.bossMesh.rotateZ(rollWobble);
+
+        // Deflate & crush downward once hitting the water (dp > 0.52)
+        const deflate = dp < 0.45 ? 0 : Math.min(1, (dp - 0.45) / 0.48);
+        if (ud.hullGroup && ud.skinMat) {
+          ud.hullGroup.visible = dp < 0.88;
+          const skinOpacity = Math.max(0, 1.0 - Math.pow(Math.min(1, dp / 0.62), 1.35));
+          ud.skinMat.opacity = skinOpacity;
+          ud.hullGroup.scale.set(1.0 + deflate * 0.18, Math.max(0.12, 1.0 - deflate * 0.88), 1.0 + deflate * 0.08);
+        }
+        if (ud.skeletonGroup) {
+          ud.skeletonGroup.visible = true;
+          ud.skeletonGroup.scale.set(1.0 + deflate * 0.08, Math.max(0.28, 1.0 - deflate * 0.72), 1.0);
+          ud.skeletonGroup.position.y = -deflate * 3.8;
+        }
+        if (ud.girderMat) {
+          ud.girderMat.emissive.setHex(0xff4500);
+          ud.girderMat.emissiveIntensity = Math.min(1.3, 0.35 + Math.sin(sim.timeElapsed * 14.0) * 0.25 + dp * 0.65);
+        }
+        if (ud.fireCore && ud.fireCoreMat) {
+          const coreVis = dp < 0.85 ? Math.sin(Math.min(1, dp / 0.85) * Math.PI) : 0;
+          ud.fireCoreMat.opacity = coreVis * (0.55 + Math.sin(sim.timeElapsed * 22.0) * 0.2);
+          ud.fireCore.scale.set(1.0 - deflate * 0.3, Math.max(0.25, 1.0 - deflate * 0.7), 1.0);
+        }
+      } else if (b.kind === 'zeppelin' && this.bossMesh.userData.skeletonGroup) {
+        const ud = this.bossMesh.userData;
+        ud.skeletonGroup.visible = b.hp < b.maxHp * 0.55;
+        if (ud.hullGroup && ud.skinMat) {
+          ud.hullGroup.visible = true;
+          ud.hullGroup.scale.set(1, 1, 1);
+          ud.skinMat.opacity = b.hp < b.maxHp * 0.45 ? 0.78 : 1.0;
+        }
+        if (ud.girderMat) ud.girderMat.emissiveIntensity = b.hp < b.maxHp * 0.45 ? 0.35 : 0.0;
+        if (ud.fireCoreMat) ud.fireCoreMat.opacity = b.hp < b.maxHp * 0.35 ? 0.22 : 0.0;
+      }
+
       if (this.bossMesh.userData.mastBar) {
         this.bossMesh.userData.mastBar.rotation.y = sim.timeElapsed * 2.6;
       }
       if (this.bossMesh.userData.rotors) {
+        const propSpd = b.dying ? 14.0 * Math.max(0.05, 1 - (b.destroyTimer || 0) / 3.0) : 14.0;
         for (const r of this.bossMesh.userData.rotors) {
-          r.rotation.z = sim.timeElapsed * 14.0;
+          r.rotation.z = sim.timeElapsed * propSpd;
         }
       }
       if (this.bossMesh.userData.turrets && b.turrets) {
@@ -688,26 +747,8 @@ export class GameRenderer {
           }
         }
       }
-      const bFlash = b.hitFlash > 0;
-      if (bFlash || this.bossMesh.userData._flashing) {
-        this.bossMesh.userData._flashing = bFlash;
-        this.bossMesh.traverse((child) => {
-          if (child.isMesh && child.material && 'emissive' in child.material) {
-            if (child.userData._origEmHex === undefined) {
-              child.userData._origEmHex = child.material.emissive.getHex();
-              child.userData._origEmInt = child.material.emissiveIntensity;
-            }
-            if (bFlash) {
-              child.material.emissive.setHex(0xffeedd);
-              child.material.emissiveIntensity = 0.7;
-            } else {
-              child.material.emissive.setHex(child.userData._origEmHex);
-              child.material.emissiveIntensity = child.userData._origEmInt;
-            }
-          }
-        });
-      }
-      this.applyWeakspotHighlight(this.bossMesh, b, weakspotTier, sim.timeElapsed);
+      this.setEntityHitFlash(this.bossMesh, !b.dying && b.hitFlash > 0, 0xffeedd, 0.7);
+      this.applyWeakspotHighlight(this.bossMesh, b, b.dying ? -1 : weakspotTier, sim.timeElapsed);
     } else if (this.bossMesh) {
       this.scene.remove(this.bossMesh);
       this.disposeObject3D(this.bossMesh);
@@ -849,6 +890,12 @@ export class GameRenderer {
         const open = 1.0 - u;
         sc = 0.15 + Math.pow(open, 0.65) * 1.48;
         spin = 6.0 + open * 16.0;
+      } else if (wh.exiting) {
+        // Exit portal snaps WIDE OPEN around the jet, then implodes gracefully behind it!
+        const prog = 1.0 - u;
+        const burst = prog < 0.16 ? 0.8 + (prog / 0.16) * 1.45 : Math.pow(Math.max(0, 1.0 - (prog - 0.16) / 0.84), 0.72) * 2.25;
+        sc = Math.max(0.04, burst);
+        spin = 24.0 * Math.max(0.35, u) + 6.0;
       } else {
         sc = Math.sin(u * Math.PI) * 1.65 + 0.12;
         spin = 12.0;
@@ -1230,29 +1277,37 @@ export class GameRenderer {
     for (const ex of (state.explosions || [])) {
       if (!this._vsSeenExplosions.has(ex.id)) {
         this._vsSeenExplosions.add(ex.id);
-        const cnt = Math.min(26, Math.floor(8 * (ex.radius || 2.4)));
+        const isSamDirt = ex.style === 'sam_dirt';
+        const isBomb = ex.style === 'bomb_blast';
+        const cnt = Math.min(isSamDirt ? 34 : 26, Math.floor((isSamDirt ? 12 : 8) * (ex.radius || 2.4)));
         for (let i = 0; i < cnt; i++) {
           const ang = Math.random() * Math.PI * 2;
-          const el = (Math.random() - 0.35) * Math.PI * 0.7;
-          const spd = 8 + Math.random() * 22;
+          const el = isSamDirt
+            ? Math.random() * Math.PI * 0.42 + 0.35
+            : (Math.random() - 0.35) * Math.PI * 0.7;
+          const spd = isSamDirt ? (10 + Math.random() * 24) : (8 + Math.random() * 22);
           const r = Math.random();
-          const kind = r < 0.45 ? 'fire' : r < 0.78 ? 'smoke' : 'debris';
+          const kind = isSamDirt
+            ? (r < 0.65 ? 'dirt' : r < 0.85 ? 'smoke' : 'fire')
+            : isBomb
+              ? (r < 0.38 ? 'fire' : r < 0.78 ? 'smoke' : 'debris')
+              : (r < 0.45 ? 'fire' : r < 0.78 ? 'smoke' : 'debris');
           this._addVsParticle(
             ex.pos,
-            [Math.cos(ang) * Math.cos(el) * spd, Math.sin(el) * spd + 4, Math.sin(ang) * Math.cos(el) * spd],
+            [Math.cos(ang) * Math.cos(el) * spd, Math.sin(el) * spd + (isSamDirt ? 8 : 4), Math.sin(ang) * Math.cos(el) * spd],
             kind,
-            0.55 + Math.random() * 0.85,
+            (isSamDirt ? 0.85 : 0.55) + Math.random() * 0.85,
           );
         }
-        if (ex.pos[1] < 6.0) {
+        if (ex.pos[1] < 6.0 && !isSamDirt) {
           const surf = getSurfaceType(ex.pos[0], ex.pos[2]);
           if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
             this._vsWaterPlumes.push({
               id: `wp:${ex.id}`,
               pos: [ex.pos[0], 0, ex.pos[2]],
-              scale: ex.radius > 4 ? 1.15 : 0.75,
-              timer: 2.0,
-              maxTimer: 2.0,
+              scale: isBomb ? 1.95 : ex.radius > 4 ? 1.15 : 0.75,
+              timer: isBomb ? 3.0 : 2.0,
+              maxTimer: isBomb ? 3.0 : 2.0,
             });
           }
         }
@@ -1262,8 +1317,8 @@ export class GameRenderer {
 
     for (const pt of this._vsParticles) {
       pt.life -= frameDt;
-      if (pt.kind === 'splash' || pt.kind === 'debris') {
-        pt.vel[1] -= 24.0 * frameDt;
+      if (pt.kind === 'splash' || pt.kind === 'debris' || pt.kind === 'dirt') {
+        pt.vel[1] -= 25.0 * frameDt;
       } else if (pt.kind === 'smoke') {
         pt.vel[0] *= 0.96;
         pt.vel[1] += 2.2 * frameDt;

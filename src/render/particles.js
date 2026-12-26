@@ -92,6 +92,17 @@ export class LowPolyFX {
     this._colSmokeLight = new THREE.Color(0x94a3b8);
     this._colFlashWarm = new THREE.Color(0xfff1c1);
     this._colFlashHot = new THREE.Color(0xff6a00);
+
+    // Style-specific palettes (crit crimson, bomb_blast heavy incendiary, sam_dirt soil eruption)
+    this._colCritCore = new THREE.Color(0xffe4e6);
+    this._colCritBright = new THREE.Color(0xff1744);
+    this._colCritDeep = new THREE.Color(0x881337);
+    this._colCritDark = new THREE.Color(0x3b0712);
+    this._colBombGold = new THREE.Color(0xfbbf24);
+    this._colBombChar = new THREE.Color(0x1f2937);
+    this._colDirtBright = new THREE.Color(0xb45309);
+    this._colDirtMid = new THREE.Color(0x78350f);
+    this._colDirtDust = new THREE.Color(0xa8a29e);
   }
 
   getRingMesh(idx) {
@@ -110,15 +121,18 @@ export class LowPolyFX {
     return this.ringMeshes[idx];
   }
 
-  buildExplosionGroup(id, radius) {
+  buildExplosionGroup(id, radius, style = 'normal') {
     const g = new THREE.Group();
     const isBig = radius > 3.5;
+    const isCrit = style === 'crit';
+    const isBomb = style === 'bomb_blast';
+    const isSamDirt = style === 'sam_dirt';
 
-    // 1) Blinding white-hot fog-free flash core
+    // 1) Blinding fog-free flash core
     const core = new THREE.Mesh(
       this.coreGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xffffff,
+        color: isCrit ? 0xff4d6d : isBomb ? 0xffd166 : isSamDirt ? 0xf59e0b : 0xffffff,
         transparent: true,
         opacity: 1.0,
         blending: THREE.AdditiveBlending,
@@ -132,9 +146,9 @@ export class LowPolyFX {
     const halo = new THREE.Mesh(
       this.shellGeo,
       new THREE.MeshBasicMaterial({
-        color: 0xffa833,
+        color: isCrit ? 0xff1744 : isBomb ? 0xff5a00 : isSamDirt ? 0xa16207 : 0xffa833,
         transparent: true,
-        opacity: 0.72,
+        opacity: isCrit ? 0.85 : 0.72,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         fog: false,
@@ -143,20 +157,20 @@ export class LowPolyFX {
     g.add(halo);
 
     // 2) Billowing flat-shaded 3D-lit fireball lobes cooling from plasma -> smoke
-    const lobeCount = isBig ? 11 : 8;
+    const lobeCount = isBig || isBomb ? 11 : 8;
     const lobes = [];
     for (let i = 0; i < lobeCount; i++) {
       const a1 = seededUnit(id * 31 + i * 7) * Math.PI * 2;
       const a2 = (seededUnit(id * 17 + i * 13) - 0.5) * Math.PI * 0.92;
       const dir = new THREE.Vector3(
         Math.cos(a1) * Math.cos(a2),
-        Math.sin(a2) + 0.16,
+        isSamDirt ? Math.abs(Math.sin(a2)) * 1.15 + 0.35 : Math.sin(a2) + 0.16,
         Math.sin(a1) * Math.cos(a2),
       ).normalize();
       const mat = new THREE.MeshStandardMaterial({
-        color: 0xffe14d,
-        emissive: 0xffaa00,
-        emissiveIntensity: 1.5,
+        color: isCrit ? 0xff1744 : isSamDirt ? 0x92400e : 0xffe14d,
+        emissive: isCrit ? 0xe11d48 : isBomb ? 0xd97706 : isSamDirt ? 0x78350f : 0xffaa00,
+        emissiveIntensity: isCrit ? 1.8 : isSamDirt ? 0.85 : 1.5,
         flatShading: true,
         roughness: 0.92,
         metalness: 0.0,
@@ -177,26 +191,26 @@ export class LowPolyFX {
 
     // 3) Twin staggered 3D shockwave torus rings
     const shockMat = new THREE.MeshBasicMaterial({
-      color: 0xfff5d6,
+      color: isCrit ? 0xff4d6d : isBomb ? 0xfde047 : isSamDirt ? 0xd6a674 : 0xfff5d6,
       transparent: true,
       opacity: 0.92,
-      blending: THREE.AdditiveBlending,
+      blending: isSamDirt ? THREE.NormalBlending : THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });
     const shock = new THREE.Mesh(this.shockTorusGeo, shockMat);
     shock.rotation.set(
-      Math.PI * 0.5 + (seededUnit(id * 3) - 0.5) * 0.45,
+      isBomb || isSamDirt ? Math.PI * 0.5 : Math.PI * 0.5 + (seededUnit(id * 3) - 0.5) * 0.45,
       seededUnit(id * 9) * Math.PI,
       0,
     );
     g.add(shock);
 
     const shock2Mat = new THREE.MeshBasicMaterial({
-      color: 0xffaa44,
+      color: isCrit ? 0xe11d48 : isBomb ? 0xf97316 : isSamDirt ? 0x92400e : 0xffaa44,
       transparent: true,
       opacity: 0.72,
-      blending: THREE.AdditiveBlending,
+      blending: isSamDirt ? THREE.NormalBlending : THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });
@@ -209,21 +223,30 @@ export class LowPolyFX {
     g.add(shock2);
 
     // 4) Radiating glowing spark / ember streaks
-    const sparkCount = isBig ? 20 : 12;
+    const sparkCount = isBig || isBomb ? 20 : 12;
     const sparks = [];
     for (let i = 0; i < sparkCount; i++) {
       const a = seededUnit(id * 53 + i * 11) * Math.PI * 2;
-      const el = (seededUnit(id * 23 + i * 37) - 0.3) * Math.PI * 0.92;
+      const el = isSamDirt
+        ? Math.abs(seededUnit(id * 23 + i * 37)) * Math.PI * 0.44 + 0.12
+        : (seededUnit(id * 23 + i * 37) - 0.3) * Math.PI * 0.92;
       const dir = new THREE.Vector3(
         Math.cos(a) * Math.cos(el),
         Math.sin(el),
         Math.sin(a) * Math.cos(el),
       ).normalize();
+      const sCol = isCrit
+        ? (i % 3 === 0 ? 0xffe4e6 : i % 2 === 0 ? 0xff1744 : 0xbe123c)
+        : isBomb
+          ? (i % 3 === 0 ? 0xfef08a : i % 2 === 0 ? 0xff9900 : 0xdc2626)
+          : isSamDirt
+            ? (i % 2 === 0 ? 0x92400e : 0xd97706)
+            : (i % 3 === 0 ? 0xffffff : i % 2 === 0 ? 0xffdd55 : 0xff7711);
       const sMat = new THREE.MeshBasicMaterial({
-        color: i % 3 === 0 ? 0xffffff : i % 2 === 0 ? 0xffdd55 : 0xff7711,
+        color: sCol,
         transparent: true,
         opacity: 1.0,
-        blending: THREE.AdditiveBlending,
+        blending: isSamDirt ? THREE.NormalBlending : THREE.AdditiveBlending,
         depthWrite: false,
         fog: false,
       });
@@ -238,21 +261,23 @@ export class LowPolyFX {
       });
     }
 
-    // 5) Tumbling angular low-poly metallic debris shards
-    const shardCount = isBig ? 7 : 4;
+    // 5) Tumbling angular low-poly metallic debris / earth clods
+    const shardCount = isSamDirt ? 14 : isBig || isBomb ? 8 : 4;
     const shards = [];
     for (let i = 0; i < shardCount; i++) {
       const a = seededUnit(id * 41 + i * 17) * Math.PI * 2;
-      const el = (seededUnit(id * 29 + i * 13) - 0.15) * Math.PI * 0.85;
+      const el = isSamDirt
+        ? (0.28 + seededUnit(id * 29 + i * 13) * 0.58) * Math.PI * 0.65
+        : (seededUnit(id * 29 + i * 13) - 0.15) * Math.PI * 0.85;
       const dir = new THREE.Vector3(
         Math.cos(a) * Math.cos(el),
-        Math.sin(el) + 0.25,
+        Math.sin(el) + (isSamDirt ? 0.55 : 0.25),
         Math.sin(a) * Math.cos(el),
       ).normalize();
       const shMat = new THREE.MeshStandardMaterial({
-        color: i % 2 === 0 ? 0x1e293b : 0x334155,
-        emissive: 0xff5500,
-        emissiveIntensity: 0.9,
+        color: isSamDirt ? (i % 2 === 0 ? 0x5c3a21 : 0x854d0e) : isCrit ? 0x881337 : (i % 2 === 0 ? 0x1e293b : 0x334155),
+        emissive: isSamDirt ? 0x000000 : isCrit ? 0xff1744 : 0xff5500,
+        emissiveIntensity: isSamDirt ? 0.0 : 0.9,
         flatShading: true,
         roughness: 0.55,
         metalness: 0.65,
@@ -273,13 +298,20 @@ export class LowPolyFX {
       });
     }
 
-    // 6) Lingering rising volumetric dark smoke puffs
-    const smokeCount = isBig ? 7 : 5;
+    // 6) Lingering rising volumetric smoke / dust puffs
+    const smokeCount = isBomb ? 10 : isBig || isSamDirt ? 8 : 5;
     const smokePuffs = [];
     for (let i = 0; i < smokeCount; i++) {
       const a = (i * Math.PI * 2) / smokeCount + seededUnit(id + i * 3) * 0.7;
+      const smCol = isCrit
+        ? (i % 2 === 0 ? 0x4c0519 : 0x881337)
+        : isBomb
+          ? (i % 2 === 0 ? 0x0f172a : 0x1e293b)
+          : isSamDirt
+            ? (i % 2 === 0 ? 0x78553a : 0xa8927b)
+            : (i % 2 === 0 ? 0x263244 : 0x475569);
       const mat = new THREE.MeshStandardMaterial({
-        color: i % 2 === 0 ? 0x263244 : 0x475569,
+        color: smCol,
         flatShading: true,
         roughness: 0.98,
         transparent: true,
@@ -295,11 +327,11 @@ export class LowPolyFX {
           0.72 + i * 0.14,
           Math.sin(a) * (0.45 + seededUnit(id + i * 15) * 0.35),
         ),
-        sizeMul: 0.68 + seededUnit(id + i * 21) * 0.52,
+        sizeMul: (isBomb ? 0.92 : 0.68) + seededUnit(id + i * 21) * 0.52,
       });
     }
 
-    g.userData = { core, halo, lobes, shock, shockMat, shock2, shock2Mat, sparks, shards, smokePuffs };
+    g.userData = { style, core, halo, lobes, shock, shockMat, shock2, shock2Mat, sparks, shards, smokePuffs };
     return g;
   }
 
@@ -567,14 +599,16 @@ export class LowPolyFX {
     let bestFlash = 0;
     let bestPos = null;
     let bestProg = 0;
+    let bestStyle = 'normal';
 
     // Multi-layered cinematic low-poly Explosions
     const activeExp = new Set();
     for (const ex of sim.explosions) {
       activeExp.add(ex.id);
+      const exStyle = ex.style || 'normal';
       let g = this.explosionMeshes.get(ex.id);
       if (!g) {
-        g = this.buildExplosionGroup(ex.id, ex.radius);
+        g = this.buildExplosionGroup(ex.id, ex.radius, exStyle);
         this.explosionMeshes.set(ex.id, g);
         this.group.add(g);
       }
@@ -584,63 +618,117 @@ export class LowPolyFX {
       const easeOut = 1.0 - Math.pow(1.0 - prog, 2.75);
       const R = ex.radius;
       const { core, halo, lobes, shock, shockMat, shock2, shock2Mat, sparks, shards, smokePuffs } = g.userData;
+      const isCrit = exStyle === 'crit';
+      const isBomb = exStyle === 'bomb_blast';
+      const isSamDirt = exStyle === 'sam_dirt';
 
       // Dynamic flash contribution
-      const flashVal = (1.0 - Math.min(1, prog * 2.3)) * R * 24.0;
+      const flashVal = (1.0 - Math.min(1, prog * 2.3)) * R * (isCrit ? 30.0 : isBomb ? 32.0 : 24.0);
       if (flashVal > bestFlash) {
         bestFlash = flashVal;
         bestPos = ex.pos;
         bestProg = prog;
+        bestStyle = exStyle;
       }
 
-      // 1) Blinding white-hot flash core
-      const coreScale = R * (0.45 + easeOut * 1.25);
+      // 1) Blinding flash core
+      const coreScale = R * (0.45 + easeOut * (isCrit ? 1.48 : 1.25));
       core.scale.setScalar(coreScale);
       core.material.opacity = Math.max(0, 1.0 - prog * 2.8);
 
-      // 1b) Expanding warm additive halo shell
-      const haloScale = R * (0.75 + easeOut * 2.05);
+      // 1b) Expanding additive halo shell
+      const haloScale = R * (0.75 + easeOut * (isBomb ? 2.45 : isCrit ? 2.25 : 2.05));
       halo.scale.setScalar(haloScale);
-      halo.material.opacity = Math.max(0, (1.0 - prog * 2.1) * 0.72);
+      halo.material.opacity = Math.max(0, (1.0 - prog * 2.1) * (isCrit ? 0.86 : 0.72));
 
-      // 2) Billowing flat-shaded fireball lobes cooling plasma -> fiery orange -> crimson -> dark smoke
+      // 2) Billowing flat-shaded fireball lobes with unique color ramps per style
       for (const lb of lobes) {
-        const dist = easeOut * R * 1.42 * lb.speedMul;
+        const dist = easeOut * R * (isBomb ? 1.72 : 1.42) * lb.speedMul;
         lb.mesh.position.set(
           lb.dir.x * dist,
-          lb.dir.y * dist + prog * R * 0.65,
+          lb.dir.y * dist + prog * R * (isSamDirt ? 1.35 : 0.65),
           lb.dir.z * dist,
         );
         const s = R * lb.sizeMul * (0.32 + Math.sin(Math.min(1, prog * 1.3) * Math.PI * 0.65) * 0.92);
         lb.mesh.scale.setScalar(s);
         lb.mesh.rotation.set(prog * lb.spin, prog * lb.spin * 0.75, 0);
 
-        if (prog < 0.14) {
-          lb.mat.color.copy(this._colWhite).lerp(this._colYellow, prog / 0.14);
-          lb.mat.emissive.copy(this._colYellow);
-          lb.mat.emissiveIntensity = 1.85;
-        } else if (prog < 0.38) {
-          const t = (prog - 0.14) / 0.24;
-          lb.mat.color.copy(this._colYellow).lerp(this._colOrange, t);
-          lb.mat.emissive.copy(this._colOrange);
-          lb.mat.emissiveIntensity = 1.45 - t * 0.45;
-        } else if (prog < 0.68) {
-          const t = (prog - 0.38) / 0.30;
-          lb.mat.color.copy(this._colOrange).lerp(this._colCrimson, t);
-          lb.mat.emissive.copy(this._colEmber);
-          lb.mat.emissiveIntensity = 0.85 * (1.0 - t);
+        if (isCrit) {
+          if (prog < 0.18) {
+            lb.mat.color.copy(this._colCritCore).lerp(this._colCritBright, prog / 0.18);
+            lb.mat.emissive.copy(this._colCritBright);
+            lb.mat.emissiveIntensity = 2.0;
+          } else if (prog < 0.55) {
+            const t = (prog - 0.18) / 0.37;
+            lb.mat.color.copy(this._colCritBright).lerp(this._colCritDeep, t);
+            lb.mat.emissive.copy(this._colCritBright);
+            lb.mat.emissiveIntensity = 1.65 * (1.0 - t * 0.55);
+          } else {
+            const t = (prog - 0.55) / 0.45;
+            lb.mat.color.copy(this._colCritDeep).lerp(this._colCritDark, t);
+            lb.mat.emissive.copy(this._colCritDeep);
+            lb.mat.emissiveIntensity = 0.5 * (1.0 - t);
+          }
+        } else if (isBomb) {
+          if (prog < 0.18) {
+            lb.mat.color.copy(this._colBombGold).lerp(this._colOrange, prog / 0.18);
+            lb.mat.emissive.copy(this._colBombGold);
+            lb.mat.emissiveIntensity = 2.1;
+          } else if (prog < 0.48) {
+            const t = (prog - 0.18) / 0.30;
+            lb.mat.color.copy(this._colOrange).lerp(this._colEmber, t);
+            lb.mat.emissive.copy(this._colOrange);
+            lb.mat.emissiveIntensity = 1.35 * (1.0 - t * 0.5);
+          } else {
+            const t = (prog - 0.48) / 0.52;
+            lb.mat.color.copy(this._colEmber).lerp(this._colBombChar, t);
+            lb.mat.emissive.setHex(0x000000);
+            lb.mat.emissiveIntensity = 0;
+          }
+        } else if (isSamDirt) {
+          if (prog < 0.22) {
+            lb.mat.color.copy(this._colOrange).lerp(this._colDirtBright, prog / 0.22);
+            lb.mat.emissive.copy(this._colDirtBright);
+            lb.mat.emissiveIntensity = 0.9 * (1.0 - prog * 2.5);
+          } else if (prog < 0.62) {
+            const t = (prog - 0.22) / 0.40;
+            lb.mat.color.copy(this._colDirtBright).lerp(this._colDirtMid, t);
+            lb.mat.emissive.setHex(0x000000);
+            lb.mat.emissiveIntensity = 0;
+          } else {
+            const t = (prog - 0.62) / 0.38;
+            lb.mat.color.copy(this._colDirtMid).lerp(this._colDirtDust, t);
+            lb.mat.emissive.setHex(0x000000);
+            lb.mat.emissiveIntensity = 0;
+          }
         } else {
-          const t = (prog - 0.68) / 0.32;
-          lb.mat.color.copy(this._colCrimson).lerp(this._colSmoke, t);
-          lb.mat.emissive.setHex(0x000000);
-          lb.mat.emissiveIntensity = 0;
+          if (prog < 0.14) {
+            lb.mat.color.copy(this._colWhite).lerp(this._colYellow, prog / 0.14);
+            lb.mat.emissive.copy(this._colYellow);
+            lb.mat.emissiveIntensity = 1.85;
+          } else if (prog < 0.38) {
+            const t = (prog - 0.14) / 0.24;
+            lb.mat.color.copy(this._colYellow).lerp(this._colOrange, t);
+            lb.mat.emissive.copy(this._colOrange);
+            lb.mat.emissiveIntensity = 1.45 - t * 0.45;
+          } else if (prog < 0.68) {
+            const t = (prog - 0.38) / 0.30;
+            lb.mat.color.copy(this._colOrange).lerp(this._colCrimson, t);
+            lb.mat.emissive.copy(this._colEmber);
+            lb.mat.emissiveIntensity = 0.85 * (1.0 - t);
+          } else {
+            const t = (prog - 0.68) / 0.32;
+            lb.mat.color.copy(this._colCrimson).lerp(this._colSmoke, t);
+            lb.mat.emissive.setHex(0x000000);
+            lb.mat.emissiveIntensity = 0;
+          }
         }
 
         lb.mat.opacity = Math.max(0, 1.0 - Math.pow(prog, 1.75));
       }
 
-      // 3) Twin staggered shockwave torus rings
-      const shockScale = R * (0.65 + easeOut * 3.35);
+      // 3) Twin staggered 3D shockwave torus rings
+      const shockScale = R * (0.65 + easeOut * (isBomb ? 4.45 : isCrit ? 3.85 : 3.35));
       shock.scale.set(shockScale, shockScale, Math.max(0.18, 1.0 - prog * 0.72));
       shockMat.opacity = Math.max(0, (1.0 - prog * 1.7) * 0.92);
 
@@ -887,10 +975,16 @@ export class LowPolyFX {
       }
     }
 
-    // Apply pooled dynamic explosion point light shifting warm-white -> fiery orange (skipped in Performance Mode)
+    // Apply pooled dynamic explosion point light shifting warm-white -> fiery orange (or vivid crimson for CRIT!)
     if (!this.perfMode && bestFlash > 0.5 && bestPos) {
       this.flashLight.position.set(bestPos[0], bestPos[1] + 2.5, -bestPos[2]);
-      this._tmpLightCol.copy(this._colFlashWarm).lerp(this._colFlashHot, Math.min(1, bestProg * 2.2));
+      if (bestStyle === 'crit') {
+        this._tmpLightCol.copy(this._colCritBright).lerp(this._colCritDeep, Math.min(1, bestProg * 1.8));
+      } else if (bestStyle === 'sam_dirt') {
+        this._tmpLightCol.copy(this._colDirtBright).lerp(this._colDirtMid, Math.min(1, bestProg * 1.8));
+      } else {
+        this._tmpLightCol.copy(this._colFlashWarm).lerp(this._colFlashHot, Math.min(1, bestProg * 2.2));
+      }
       this.flashLight.color.copy(this._tmpLightCol);
       this.flashLight.intensity = Math.min(95, bestFlash);
     } else {

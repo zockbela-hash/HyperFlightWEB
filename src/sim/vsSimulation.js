@@ -427,14 +427,23 @@ export class VSSimulation {
     }
   }
 
-  spawnExplosion(pos, scale = 1.0, duration = 0.65) {
-    this.explosions.push(createExplosion(pos, 2.4 * scale, duration));
-    const count = Math.min(18, Math.floor(7 * scale));
+  spawnExplosion(pos, scale = 1.0, duration = 0.65, style = 'normal') {
+    this.explosions.push(createExplosion(pos, 2.4 * scale, duration, style));
+    const count = Math.min(style === 'sam_dirt' ? 28 : 18, Math.floor((style === 'sam_dirt' ? 11 : 7) * scale));
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
-      const el = randRange(-0.5, 1.1);
-      const spd = randRange(6, 22 * Math.min(2, scale));
-      this.addParticle(pos, [Math.cos(a) * Math.cos(el) * spd, Math.sin(el) * spd + 3, Math.sin(a) * Math.cos(el) * spd], Math.random() < 0.55 ? 'fire' : 'smoke', randRange(0.45, 1.1));
+      const el = style === 'sam_dirt' ? randRange(0.35, 1.25) : randRange(-0.5, 1.1);
+      const spd = randRange(style === 'sam_dirt' ? 10 : 6, (style === 'sam_dirt' ? 30 : 22) * Math.min(2, scale));
+      const r = Math.random();
+      const kind = style === 'sam_dirt'
+        ? (r < 0.65 ? 'dirt' : r < 0.85 ? 'smoke' : 'fire')
+        : (r < 0.55 ? 'fire' : 'smoke');
+      this.addParticle(
+        pos,
+        [Math.cos(a) * Math.cos(el) * spd, Math.sin(el) * spd + (style === 'sam_dirt' ? 8 : 3), Math.sin(a) * Math.cos(el) * spd],
+        kind,
+        randRange(0.45, style === 'sam_dirt' ? 1.55 : 1.1),
+      );
     }
   }
 
@@ -664,7 +673,8 @@ export class VSSimulation {
   }
 
   detonateSplash(ownerId, center, radius, damage, method = 'EXPLOSION') {
-    this.spawnExplosion(center, Math.max(1.8, radius * 0.14), 1.05);
+    const style = method === 'BOMBE' ? 'bomb_blast' : 'normal';
+    this.spawnExplosion(center, Math.max(1.8, radius * 0.14), method === 'BOMBE' ? 1.15 : 1.05, style);
     for (const ps of this.players.values()) {
       if (!ps.alive || ps.id === ownerId || this.areAllies(ownerId, ps.id)) continue;
       const d = vLen(vSub(ps.plane.pos, center));
@@ -681,7 +691,8 @@ export class VSSimulation {
         e.hitFlash = 0.14;
         if (e.hp <= 0) {
           e.alive = false;
-          this.spawnExplosion(e.pos, 1.8);
+          if (e.kind === 'sam') this.spawnExplosion(e.pos, 1.9, 0.95, 'sam_dirt');
+          else this.spawnExplosion(e.pos, 1.8);
           const atk = this.players.get(ownerId);
           if (atk) atk.score += e.points;
         }
@@ -1025,8 +1036,8 @@ export class VSSimulation {
         const destGround = getIslandGroundHeight(destPos[0], destPos[2]);
         const minDestY = destGround !== null ? Math.max(PLAYER.MIN_ALT + 4, destGround + 12.0) : PLAYER.MIN_ALT + 4;
         destPos[1] = Math.max(minDestY, Math.min(s.maxAlt, destPos[1]));
-        this.wormholes.push(createWormhole(entryPos, p.fwd, 1.25, false));
-        this.wormholes.push(createWormhole(destPos, p.fwd, 1.35, false));
+        this.wormholes.push(createWormhole(entryPos, p.fwd, 1.15, false, false));
+        this.wormholes.push(createWormhole(destPos, p.fwd, 0.95, false, true));
         p.pos = destPos;
         p.dodgeInvuln = Math.max(p.dodgeInvuln, 0.85);
         p.boosterActiveFlash = 0.75;
@@ -1404,7 +1415,8 @@ export class VSSimulation {
           e.hp -= s.ramDamage;
           if (e.hp <= 0) {
             e.alive = false;
-            this.spawnExplosion(e.pos, 1.6);
+            if (e.kind === 'sam') this.spawnExplosion(e.pos, 1.9, 0.95, 'sam_dirt');
+            else this.spawnExplosion(e.pos, 1.6);
             pState.score += e.points;
           }
           break;
@@ -1668,7 +1680,7 @@ export class VSSimulation {
             const crit = this.computeCritMultiplier(pr.owner, 'player', ps.plane, ps.weakspot, pr.prevPos, pr.pos);
             const dmg = Math.round((pr.damage || 1) * crit * 10) / 10;
             this.damagePlayer(ps, pr.owner, dmg, crit > 1 ? 'CRIT-KANONE' : 'KANONE');
-            this.spawnExplosion(pr.pos, crit > 1 ? 1.1 : 0.6, 0.45);
+            this.spawnExplosion(pr.pos, crit > 1 ? 1.15 : 0.6, crit > 1 ? 0.58 : 0.45, crit > 1 ? 'crit' : 'normal');
           }
           break;
         }
@@ -1685,7 +1697,8 @@ export class VSSimulation {
           e.hitFlash = 0.1;
           if (e.hp <= 0) {
             e.alive = false;
-            this.spawnExplosion(e.pos, 1.4);
+            if (e.kind === 'sam') this.spawnExplosion(e.pos, 1.9, 0.95, 'sam_dirt');
+            else this.spawnExplosion(e.pos, crit > 1 ? 1.6 : 1.4, 0.7, crit > 1 ? 'crit' : 'normal');
             const atk = this.players.get(pr.owner);
             if (atk) {
               atk.score += e.points;
@@ -1693,6 +1706,8 @@ export class VSSimulation {
                 atk.plane.hp = Math.min(atk.plane.maxHp, atk.plane.hp + atk.rogue.stats.hpPerKill);
               }
             }
+          } else if (crit > 1) {
+            this.spawnExplosion(pr.pos, 1.0, 0.52, 'crit');
           }
           break;
         }
@@ -1751,7 +1766,8 @@ export class VSSimulation {
             e.hp -= (m.damage || 10);
             if (e.hp <= 0) {
               e.alive = false;
-              this.spawnExplosion(e.pos, 1.8);
+              if (e.kind === 'sam') this.spawnExplosion(e.pos, 1.9, 0.95, 'sam_dirt');
+              else this.spawnExplosion(e.pos, 1.8);
               const atk = this.players.get(m.ownerId);
               if (atk) {
                 atk.score += e.points;
@@ -1975,6 +1991,7 @@ export class VSSimulation {
         timer: r2(wh.timer),
         maxTimer: r2(wh.maxTimer),
         charging: Boolean(wh.charging),
+        exiting: Boolean(wh.exiting),
       })),
       enemySams: this.enemySams.map((s) => ({
         id: s.id,
@@ -1994,6 +2011,7 @@ export class VSSimulation {
         radius: r2(ex.radius),
         timer: r2(ex.timer),
         maxTimer: r2(ex.maxTimer),
+        style: ex.style || 'normal',
       })),
     };
   }

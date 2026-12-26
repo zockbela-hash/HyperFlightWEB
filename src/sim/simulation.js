@@ -447,8 +447,8 @@ export class GameSimulation {
     this.events.emit('land_impact', { pos, big });
   }
 
-  spawnExplosionFx(pos, scale = 1.0, duration = 0.65) {
-    this.explosions.push(createExplosion(pos, 2.4 * scale, duration));
+  spawnExplosionFx(pos, scale = 1.0, duration = 0.65, style = 'normal') {
+    this.explosions.push(createExplosion(pos, 2.4 * scale, duration, style));
     const count = Math.min(40, Math.floor(13 * scale));
     for (let i = 0; i < count; i++) {
       const ang = randRange(0, Math.PI * 2);
@@ -458,7 +458,9 @@ export class GameSimulation {
       const vy = Math.sin(el) * spd + 5.0;
       const vz = Math.sin(ang) * Math.cos(el) * spd;
       const r = Math.random();
-      const kind = r < 0.45 ? 'fire' : r < 0.78 ? 'smoke' : 'debris';
+      const kind = style === 'sam_dirt'
+        ? (r < 0.65 ? 'dirt' : r < 0.85 ? 'smoke' : 'fire')
+        : r < 0.45 ? 'fire' : r < 0.78 ? 'smoke' : 'debris';
       this.addParticle(pos, [vx, vy, vz], kind, randRange(0.55, 1.45));
     }
     if (scale >= 1.2 && this.plane?.pos) {
@@ -469,7 +471,39 @@ export class GameSimulation {
       const shake = Math.max(0, Math.min(0.85, (1 - dist / 145) * scale * 0.28));
       if (shake > 0.04) this.hitShake = Math.max(this.hitShake, shake);
     }
-    this.events.emit('explosion', { pos, scale });
+    this.events.emit('explosion', { pos, scale, style });
+  }
+
+  spawnSamDestructionFx(pos) {
+    this.spawnExplosionFx(pos, 1.9, 0.95, 'sam_dirt');
+    for (let i = 0; i < 28; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spdH = randRange(3.0, 15.0);
+      this.addParticle(
+        [pos[0] + randRange(-2.5, 2.5), pos[1] + randRange(0.2, 1.6), pos[2] + randRange(-2.5, 2.5)],
+        [Math.cos(ang) * spdH, randRange(16.0, 34.0), Math.sin(ang) * spdH],
+        'dirt',
+        randRange(0.9, 1.6),
+      );
+    }
+    for (let i = 0; i < 8; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spdH = randRange(5.0, 16.0);
+      this.addParticle(
+        [pos[0], pos[1] + 0.8, pos[2]],
+        [Math.cos(ang) * spdH, randRange(14.0, 28.0), Math.sin(ang) * spdH],
+        'debris',
+        randRange(0.75, 1.35),
+      );
+    }
+    for (let i = 0; i < 10; i++) {
+      this.addParticle(
+        [pos[0] + randRange(-2.5, 2.5), pos[1] + 1.0, pos[2] + randRange(-2.5, 2.5)],
+        [randRange(-3.5, 3.5), randRange(6.0, 15.0), randRange(-3.5, 3.5)],
+        'smoke',
+        randRange(1.0, 1.85),
+      );
+    }
   }
 
   spawnShipDestructionFx(ship) {
@@ -1073,11 +1107,17 @@ export class GameSimulation {
     p.warpCd = st.warpCd;
     p.boosterActiveFlash = 0.85;
     this.hitShake = Math.max(this.hitShake, 0.55);
-    this.wormholes.push(createWormhole(dest, p.fwd, 1.25, false));
-    for (let i = 0; i < 22; i++) {
+    this.wormholes.push(createWormhole(dest, p.fwd, 0.95, false, true));
+    for (let i = 0; i < 28; i++) {
       const ang = randRange(0, Math.PI * 2);
-      const spd = randRange(14, 38);
-      this.addParticle(dest, [Math.cos(ang) * spd, randRange(-14, 18), Math.sin(ang) * spd], i % 2 === 0 ? 'fire' : 'smoke', 0.55);
+      const spd = randRange(16, 44);
+      const backPush = vMul(p.fwd, randRange(-26, -6));
+      this.addParticle(
+        dest,
+        [Math.cos(ang) * spd + backPush[0], randRange(-14, 18) + backPush[1], Math.sin(ang) * spd + backPush[2]],
+        i % 3 === 0 ? 'fire' : i % 3 === 1 ? 'debris' : 'smoke',
+        randRange(0.45, 0.85),
+      );
     }
     this.showMsg(`WARP-SPRUNG (${Math.round(st.warpDist)}m)!`, 1.0);
     this.events.emit('warp_jump', { pos: dest });
@@ -1377,7 +1417,7 @@ export class GameSimulation {
       }
       if (detonate) {
         bm.alive = false;
-        this.applyAreaExplosionDamage(bm.pos, bm.splashRadius, bm.damage);
+        this.applyAreaExplosionDamage(bm.pos, bm.splashRadius, bm.damage, true);
       }
     }
     this.bombs = this.bombs.filter((b) => b.alive);
@@ -1388,15 +1428,43 @@ export class GameSimulation {
   }
 
   /** Deals AoE splash damage to enemies & boss (used by Davy-Cone giant rocket & Bomber-Body bombs). */
-  applyAreaExplosionDamage(center, radius, damage) {
-    const scale = Math.min(4.2, Math.max(1.8, radius / 12.0));
-    this.spawnExplosionFx(center, scale, 0.95);
-    if (center[1] <= 3.5) {
-      const surf = getSurfaceType(center[0], center[2]);
-      if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
-        this.spawnWaterSplash(center, true, radius >= 24);
-      } else {
+  applyAreaExplosionDamage(center, radius, damage, isBomb = false) {
+    const surf = getSurfaceType(center[0], center[2]);
+    const hitWater = center[1] <= 3.5 && (surf === 'water' || surf === 'lagoon' || surf === 'surf');
+    if (isBomb && hitWater) {
+      this.waterPlumes.push(createWaterPlume([center[0], 0, center[2]], 2.0, 3.3));
+      this.spawnWaterSplash(center, false, true);
+      for (let i = 0; i < 24; i++) {
+        const ang = randRange(0, Math.PI * 2);
+        const spdH = randRange(1.5, 11.5);
+        this.addParticle(
+          [center[0] + randRange(-2.5, 2.5), 0.8, center[2] + randRange(-2.5, 2.5)],
+          [Math.cos(ang) * spdH, randRange(22.0, 46.0), Math.sin(ang) * spdH],
+          'splash',
+          randRange(0.95, 1.75),
+        );
+      }
+      if (this.plane?.pos) {
+        const dist = vLen(vSub(center, this.plane.pos));
+        const shake = Math.max(0, Math.min(0.6, (1 - dist / 145) * 0.48));
+        if (shake > 0.04) this.hitShake = Math.max(this.hitShake, shake);
+      }
+      this.events.emit('explosion', { pos: center, scale: 2.0, style: 'bomb_water' });
+    } else if (isBomb) {
+      const scale = Math.min(4.2, Math.max(2.1, radius / 10.5));
+      this.spawnExplosionFx(center, scale, 1.15, 'bomb_blast');
+      if (center[1] <= 3.5) {
         this.spawnLandImpact(center, true);
+      }
+    } else {
+      const scale = Math.min(4.2, Math.max(1.8, radius / 12.0));
+      this.spawnExplosionFx(center, scale, 0.95);
+      if (center[1] <= 3.5) {
+        if (hitWater) {
+          this.spawnWaterSplash(center, true, radius >= 24);
+        } else {
+          this.spawnLandImpact(center, true);
+        }
       }
     }
     if (this.boss && this.boss.alive) {
@@ -1419,6 +1487,9 @@ export class GameSimulation {
           if (e.kind === 'boat') {
             e.alive = false;
             this.spawnShipDestructionFx(e);
+          } else if (e.kind === 'sam') {
+            e.alive = false;
+            this.spawnSamDestructionFx(e.pos);
           } else {
             e.alive = false;
             this.spawnExplosionFx(e.pos, 1.7);
@@ -1910,7 +1981,61 @@ export class GameSimulation {
     // -----------------------------------------------------
     // 5. Boss Update (frozen when Time-Booster is active!)
     // -----------------------------------------------------
-    if (this.boss && this.boss.alive && worldDt <= 0 && st.hasBulletpoint) {
+    if (this.boss && this.boss.dying) {
+      const b = this.boss;
+      b.destroyTimer = (b.destroyTimer || 0) + dt;
+      const dur = b.destroyDuration || 4.8;
+      const dp = Math.min(1, b.destroyTimer / dur);
+
+      // Sink down toward the ocean surface while drifting slightly forward
+      if (b.pos[1] > 3.2) {
+        const sinkRate = 11.0 + dp * 14.0;
+        b.pos[1] = Math.max(3.2, b.pos[1] - sinkRate * dt);
+      }
+      const driftSpd = (b.speed || 12) * Math.max(0, 1 - dp) * 0.45;
+      b.pos[0] += b.fwd[0] * driftSpd * dt;
+      b.pos[2] += b.fwd[2] * driftSpd * dt;
+
+      // Impact splash on first ocean contact
+      if (b.pos[1] <= 4.2 && !b.splashed) {
+        b.splashed = true;
+        this.spawnWaterSplash([b.pos[0], 0.5, b.pos[2]], false, true);
+        this.waterPlumes.push(createWaterPlume([b.pos[0], 0, b.pos[2]], 1.35, 2.8));
+      }
+
+      // Staggered hull blasts & rising black smoke/fire
+      b.nextBlastT = (b.nextBlastT ?? 0) - dt;
+      if (b.nextBlastT <= 0 && !b.finalExploded) {
+        b.nextBlastT = randRange(0.28, 0.48);
+        const u = randRange(-20, 20);
+        const bp = vAdd(b.pos, vMul(b.fwd, u));
+        bp[1] += randRange(-1.5, 4.5);
+        this.spawnExplosionFx(bp, randRange(1.1, 1.8), 0.72, 'normal');
+        for (let i = 0; i < 6; i++) {
+          this.addParticle(
+            [bp[0] + randRange(-2, 2), bp[1] + randRange(-1, 2), bp[2] + randRange(-2, 2)],
+            [randRange(-3, 3), randRange(8, 18), randRange(-3, 3)],
+            i < 4 ? 'smoke' : 'fire',
+            randRange(1.1, 2.0),
+          );
+        }
+      }
+
+      // Final cataclysmic detonation on the ocean surface
+      if (b.destroyTimer >= dur && !b.finalExploded) {
+        b.finalExploded = true;
+        this.hitShake = 1.0;
+        this.spawnWaterSplash([b.pos[0], 0.5, b.pos[2]], false, true);
+        this.waterPlumes.push(createWaterPlume([b.pos[0], 0, b.pos[2]], 2.1, 3.6));
+        for (const u of [-24, -12, 0, 12, 24]) {
+          const ep = vAdd(b.pos, vMul(b.fwd, u));
+          ep[1] = Math.max(2.5, ep[1] + randRange(0, 4.5));
+          this.spawnExplosionFx(ep, randRange(3.0, 3.8), 1.35, 'bomb_blast');
+        }
+        this.events.emit('boss_final_explosion', { kind: b.kind, pos: [...b.pos] });
+        this.boss = null;
+      }
+    } else if (this.boss && this.boss.alive && worldDt <= 0 && st.hasBulletpoint) {
       const b = this.boss;
       const segA = vSub(b.pos, vMul(b.fwd, b.halfLen));
       const segB = vAdd(b.pos, vMul(b.fwd, b.halfLen));
@@ -2083,6 +2208,7 @@ export class GameSimulation {
               this.onEnemyKilled(e);
               e.alive = false;
               if (e.kind === 'boat') this.spawnShipDestructionFx(e);
+              else if (e.kind === 'sam') this.spawnSamDestructionFx(e.pos);
             }
           }
         }
@@ -2322,6 +2448,7 @@ export class GameSimulation {
             this.onEnemyKilled(e);
             e.alive = false;
             if (e.kind === 'boat') this.spawnShipDestructionFx(e);
+            else if (e.kind === 'sam') this.spawnSamDestructionFx(e.pos);
             else this.spawnExplosionFx(e.pos, 1.8);
             this.showMsg(`RAMMANGRIFF! ZERSTÖRT!`, 1.0);
           } else {
@@ -2336,6 +2463,7 @@ export class GameSimulation {
         } else {
           e.alive = false;
           if (e.kind === 'boat') this.spawnShipDestructionFx(e);
+          else if (e.kind === 'sam') this.spawnSamDestructionFx(e.pos);
           else this.spawnExplosionFx(e.pos, 1.6);
           this.damagePlayer('KOLLISION!', false, 22);
         }
@@ -2387,7 +2515,7 @@ export class GameSimulation {
             const { dmg, crit } = this.computeWeakspotDamage(b, pr.pos, baseDmg, pr.prevPos);
             b.hp -= dmg;
             b.hitFlash = crit ? 0.18 : 0.08;
-            this.spawnExplosionFx(pr.pos, crit ? 1.15 : 0.55);
+            this.spawnExplosionFx(pr.pos, crit ? 1.25 : 0.55, crit ? 0.62 : 0.65, crit ? 'crit' : 'normal');
             if (crit) {
               this.showMsg(`SCHWACHSTELLE! KRIT -${dmg.toFixed(1)}`, 0.7);
               this.events.emit('crit_hit', { pos: pr.pos });
@@ -2427,15 +2555,20 @@ export class GameSimulation {
               if (e.kind === 'boat') {
                 e.alive = false;
                 this.spawnShipDestructionFx(e);
+                if (crit) this.spawnExplosionFx(pr.pos, 1.05, 0.58, 'crit');
+              } else if (e.kind === 'sam') {
+                e.alive = false;
+                this.spawnSamDestructionFx(e.pos);
+                if (crit) this.spawnExplosionFx(pr.pos, 1.05, 0.58, 'crit');
               } else if ((e.kind === 'fighter' || e.kind === 'ace') && e.pos[1] > 10.0) {
                 e.crashing = true;
-                this.spawnExplosionFx(e.pos, 0.9);
+                this.spawnExplosionFx(e.pos, crit ? 1.2 : 0.9, 0.65, crit ? 'crit' : 'normal');
               } else {
                 e.alive = false;
-                this.spawnExplosionFx(e.pos, 1.35);
+                this.spawnExplosionFx(e.pos, crit ? 1.65 : 1.35, 0.7, crit ? 'crit' : 'normal');
               }
             } else {
-              this.spawnExplosionFx(pr.pos, crit ? 0.9 : 0.45);
+              this.spawnExplosionFx(pr.pos, crit ? 1.05 : 0.45, crit ? 0.58 : 0.65, crit ? 'crit' : 'normal');
               this.events.emit('hit', { pos: pr.pos });
             }
             break;
@@ -2547,6 +2680,7 @@ export class GameSimulation {
               if (!e.crashing) this.onEnemyKilled(e);
               e.alive = false;
               if (e.kind === 'boat') this.spawnShipDestructionFx(e);
+              else if (e.kind === 'sam') this.spawnSamDestructionFx(e.pos);
               else this.spawnExplosionFx(e.pos, m.kind === 'ant' ? 1.3 : 1.9);
             } else {
               this.spawnExplosionFx(m.pos, 1.0);
@@ -2720,15 +2854,23 @@ export class GameSimulation {
       }
       this.showMsg(`ATOMARE DETONATION! „TITAN“ VERSENKT! +${gained}`, 3.8);
       this.events.emit('mushroom_cloud', { pos: b.pos });
+      this.events.emit('boss_destroy', { kind: b.kind, gained });
+      this.boss = null;
     } else {
-      for (let u = -22; u <= 22; u += 7) {
-        const epos = vAdd(b.pos, vMul(b.fwd, u));
-        this.spawnExplosionFx([epos[0], epos[1] + randRange(0.0, 5.0), epos[2]], 2.5, 1.1);
-      }
-      this.showMsg(`ZEPPELIN ZERSTÖRT! +${gained}`, 3.2);
+      b.dying = true;
+      b.destroyTimer = 0.0;
+      b.destroyDuration = 4.8;
+      b.nextBlastT = 0.18;
+      b.finalExploded = false;
+      b.splashed = false;
+      b.hitFlash = 0;
+      // Initial ignition blast near the tail revealing the steel skeleton
+      const tailPos = vAdd(b.pos, vMul(b.fwd, -14));
+      this.spawnExplosionFx([tailPos[0], tailPos[1] + 2.5, tailPos[2]], 2.2, 0.9, 'crit');
+      this.spawnExplosionFx([b.pos[0], b.pos[1] + 2.0, b.pos[2]], 1.8, 0.8, 'normal');
+      this.showMsg(`„GOLIATH“ IN BRAND! +${gained}`, 3.6);
+      this.events.emit('boss_destroy', { kind: b.kind, gained });
     }
-    this.events.emit('boss_destroy', { kind: b.kind, gained });
-    this.boss = null;
   }
 
   damagePlayer(reason = 'TREFFER!', fatal = false, amount = 14) {

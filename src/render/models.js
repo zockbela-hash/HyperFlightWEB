@@ -782,19 +782,30 @@ export function createSAMModel() {
   return g;
 }
 
-/** Boss 1: Kampf-Zeppelin "GOLIATH" — detailed ribbed hull, 4 outrigger props, gondola turret & braced fins. */
+/** Boss 1: Kampf-Zeppelin "GOLIATH" — ribbed hull, steel internal skeleton (for Hindenburg crash!), 4 outrigger props, gondola & turrets. */
 export function createZeppelinBossModel() {
   const g = new THREE.Group();
   const mat = createFacetMaterial({ roughness: 0.52, metalness: 0.2 });
   const darkMat = createFacetMaterial({ roughness: 0.45, metalness: 0.4 });
 
+  // Outer fabric envelope group (burns away & deflates during Hindenburg crash!)
+  const hullGroup = new THREE.Group();
+  const skinMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: true,
+    roughness: 0.52,
+    metalness: 0.18,
+    transparent: true,
+    opacity: 1.0,
+  });
+
   // Finer faceted ellipsoid hull (length 52, radius 9.5)
   const hullGeo = new THREE.IcosahedronGeometry(1.0, 2);
   hullGeo.scale(9.5, 9.5, 26.0);
   facetize(hullGeo, 0xd8dee9, 0.045, 10);
-  const hull = new THREE.Mesh(hullGeo, mat);
+  const hull = new THREE.Mesh(hullGeo, skinMat);
   addSubtleTriEdges(hull, 0.16, 0x1e293b);
-  g.add(hull);
+  hullGroup.add(hull);
 
   // Structural rib bands & iconic red stripes
   for (const bz of [-16.0, -8.0, 0.0, 8.0, 16.0]) {
@@ -804,10 +815,59 @@ export function createZeppelinBossModel() {
     const bandGeo = new THREE.CylinderGeometry(r + 0.15, r + 0.15, isRed ? 3.2 : 1.0, 14);
     bandGeo.rotateX(Math.PI / 2);
     facetize(bandGeo, isRed ? 0xdc2626 : 0x64748b, 0.04, 15 + bz);
-    const band = new THREE.Mesh(bandGeo, mat);
+    const band = new THREE.Mesh(bandGeo, skinMat);
     band.position.z = bz;
-    g.add(band);
+    hullGroup.add(band);
   }
+  g.add(hullGroup);
+
+  // Internal riveted steel rigid skeleton (revealed as outer skin burns away during destruction!)
+  const skeletonGroup = new THREE.Group();
+  skeletonGroup.visible = false;
+  const girderMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    emissive: 0x7c2d12,
+    emissiveIntensity: 0.0,
+    flatShading: true,
+    roughness: 0.55,
+    metalness: 0.72,
+  });
+  // 11 circular structural ring frames along the airship hull
+  for (let i = 0; i < 11; i++) {
+    const bz = -21.0 + i * 4.2;
+    const uNorm = bz / 26.0;
+    const r = Math.max(2.2, 9.05 * Math.sqrt(Math.max(0.06, 1.0 - uNorm * uNorm)));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.28, 5, 12), girderMat);
+    ring.position.z = bz;
+    skeletonGroup.add(ring);
+  }
+  // 10 longitudinal steel stringer girders running nose to tail
+  for (let j = 0; j < 10; j++) {
+    const ang = (j / 10) * Math.PI * 2;
+    const pts = [];
+    for (let s = 0; s <= 8; s++) {
+      const bz = -23.0 + (s / 8) * 46.0;
+      const uNorm = bz / 26.0;
+      const r = Math.max(1.4, 9.0 * Math.sqrt(Math.max(0.04, 1.0 - uNorm * uNorm)));
+      pts.push(new THREE.Vector3(Math.cos(ang) * r, Math.sin(ang) * r, bz));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const beam = new THREE.Mesh(new THREE.TubeGeometry(curve, 12, 0.22, 4, false), girderMat);
+    skeletonGroup.add(beam);
+  }
+  // Glowing internal hydrogen fire core
+  const fireCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xff6b00,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const fireCoreGeo = new THREE.IcosahedronGeometry(1.0, 1);
+  fireCoreGeo.scale(6.8, 6.2, 18.5);
+  const fireCore = new THREE.Mesh(fireCoreGeo, fireCoreMat);
+  skeletonGroup.add(fireCore);
+  g.add(skeletonGroup);
 
   // Metallic bow mooring ring & spire
   const spire = new THREE.Mesh(facetize(new THREE.ConeGeometry(2.2, 5.2, 6), 0xfbbf24, 0.05, 22), mat);
@@ -844,13 +904,13 @@ export function createZeppelinBossModel() {
   }
 
   // Braced cruciform red tail fins
-  const finH = new THREE.Mesh(facetize(new THREE.BoxGeometry(22.0, 0.9, 10.2), 0xb91c1c, 0.05, 31), mat);
+  const finH = new THREE.Mesh(facetize(new THREE.BoxGeometry(22.0, 0.9, 10.2), 0xb91c1c, 0.05, 31), skinMat);
   finH.position.z = 19.5;
-  const finV = new THREE.Mesh(facetize(new THREE.BoxGeometry(0.9, 22.0, 10.2), 0xb91c1c, 0.05, 32), mat);
+  const finV = new THREE.Mesh(facetize(new THREE.BoxGeometry(0.9, 22.0, 10.2), 0xb91c1c, 0.05, 32), skinMat);
   finV.position.z = 19.5;
   addSubtleTriEdges(finH, 0.18, 0xffffff);
   addSubtleTriEdges(finV, 0.18, 0xffffff);
-  g.add(finH, finV);
+  hullGroup.add(finH, finV);
 
   // Armored command gondola underneath with glowing windows
   const gondola = new THREE.Mesh(facetize(new THREE.BoxGeometry(4.6, 3.4, 14.0), 0x334155, 0.06, 40), darkMat);
@@ -902,7 +962,17 @@ export function createZeppelinBossModel() {
     turrets.push({ yawPivot, pitchPivot, barrels, baseBarZ: -2.1, muzzleFlash });
   }
 
-  g.userData = { hitMeshes: [hull, gondola], rotors, turrets };
+  g.userData = {
+    hitMeshes: [hull, gondola],
+    hullGroup,
+    skinMat,
+    skeletonGroup,
+    girderMat,
+    fireCore,
+    fireCoreMat,
+    rotors,
+    turrets,
+  };
   return g;
 }
 

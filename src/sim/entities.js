@@ -363,7 +363,7 @@ export function createXpOrb(pos, value = 10) {
   };
 }
 
-export function createWormhole(pos, fwd, duration = 1.1, charging = false) {
+export function createWormhole(pos, fwd, duration = 1.1, charging = false, exiting = false) {
   return {
     id: nextId(),
     pos: [pos[0], pos[1], pos[2]],
@@ -371,6 +371,7 @@ export function createWormhole(pos, fwd, duration = 1.1, charging = false) {
     timer: duration,
     maxTimer: duration,
     charging,
+    exiting,
   };
 }
 
@@ -400,13 +401,14 @@ export function createFlare(pos, vel) {
   };
 }
 
-export function createExplosion(pos, radius = 1.5, duration = 0.6) {
+export function createExplosion(pos, radius = 1.5, duration = 0.6, style = 'normal') {
   return {
     id: nextId(),
     pos: [pos[0], pos[1], pos[2]],
     radius,
     timer: duration,
     maxTimer: duration,
+    style,
   };
 }
 
