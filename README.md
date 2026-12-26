@@ -12,8 +12,8 @@ Facettiertes Low-Poly-3D-Luftkampfspiel (Three.js + Electron + WebSocket VS-Serv
 - **Integrierter VS-Modus (1v1 bis 4v4):** Ein-Port-HTTP+WebSocket-Server (`3847`) direkt in der Desktop-App + **QR-Code**, bei jedem Start neuer **Beitrittscode** (`HF-XXXXX-XXXXX-XXXXX`), direkte `IP:Port`-Verbindung, Adapter-Auswahl & automatische LAN-Suche. Frei konfigurierbare 10-Slot-Loadouts + unendliche VS-Werkstatt (mit optionalem Host-Werkstatt-Limit), FFA/Teams, Spielerlimit, Kill-/Zeitlimit (inkl. **Unbegrenzt**), Respawn-Zeit, KI-Gegner & Insel-SAMs.
 
 ## Nutzung auf dem Steam Deck (Linux)
-1. `HyperFlightWEB-2.0.1.AppImage` herunterladen (aus GitHub Releases oder Google Drive `HyperflightWEB`).
-2. Ausführbar machen (`Eigenschaften → Berechtigungen → Als Programm ausführbar machen` oder `chmod +x HyperFlightWEB-2.0.1.AppImage`).
+1. `HyperFlightWEB-2.0.2.AppImage` herunterladen (aus GitHub Releases oder Google Drive `HyperflightWEB`).
+2. Ausführbar machen (`Eigenschaften → Berechtigungen → Als Programm ausführbar machen` oder `chmod +x HyperFlightWEB-2.0.2.AppImage`).
 3. In Steam als **Steam-fremdes Spiel hinzufügen**, im **Gaming Mode** das Controller-Layout auf **„Gamepad“** stellen und starten.
 
 ## Lokal entwickeln & bauen

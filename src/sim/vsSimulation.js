@@ -319,7 +319,8 @@ export class VSSimulation {
         radius = Math.min(180.0, radius + 10.0);
       }
       y = 40.0 + (slotIdx % 3) * 5.0;
-      fwd = vNorm([-x, 0, -z]);
+      const rawFwd = [-x, 0, -z];
+      fwd = vLen(rawFwd) < 0.01 ? [0, 0, 1] : vNorm(rawFwd);
     }
 
     const right = vNorm(vCross([0, 1, 0], fwd));
@@ -614,7 +615,8 @@ export class VSSimulation {
     }
 
     p.hp -= rem;
-    p.invuln = method === 'KANONE' ? 0.14 : 0.45;
+    const isMultiHit = method === 'KANONE' || method === 'CRIT-KANONE' || method === 'ANT-SCHWARM' || method === 'BOMBE';
+    p.invuln = isMultiHit ? 0 : 0.35;
     this.showPlayerMsg(victim, `TREFFER! (-${rem.toFixed(1)})`, 0.85);
     if (p.hp <= 0) {
       victim.alive = false;
@@ -772,7 +774,7 @@ export class VSSimulation {
         const offSide = (i % 2 === 0 ? -0.6 : 0.6);
         const pos = vAdd(vSub(p.pos, vMul(p.up, 1.3)), vAdd(vMul(p.fwd, offFwd), vMul(p.right, offSide)));
         const vel = vAdd(vMul(p.fwd, p.speed * 0.85), [0, -6 - i * 0.6, 0]);
-        const b = createBomb(pState.id, pos, vel, { damage: 9.0, splashRadius: 18.0 });
+        const b = createBomb(pState.id, pos, vel, 9.0, 18.0);
         this.bombs.push(b);
       }
       this.showPlayerMsg(pState, `BOMBING RUN! (${cnt}×)`, 1.0);
@@ -946,7 +948,9 @@ export class VSSimulation {
       p.warpCd = s.warpCd;
       const entryPos = vAdd(p.pos, vMul(p.fwd, 6.0));
       const destPos = vAdd(p.pos, vMul(p.fwd, s.warpDist));
-      destPos[1] = Math.max(PLAYER.MIN_ALT + 4, Math.min(s.maxAlt, destPos[1]));
+      const destGround = getIslandGroundHeight(destPos[0], destPos[2]);
+      const minDestY = destGround !== null ? Math.max(PLAYER.MIN_ALT + 4, destGround + 12.0) : PLAYER.MIN_ALT + 4;
+      destPos[1] = Math.max(minDestY, Math.min(s.maxAlt, destPos[1]));
       this.wormholes.push(createWormhole(entryPos, p.fwd, 1.35));
       this.wormholes.push(createWormhole(destPos, p.fwd, 1.35));
       p.pos = destPos;
@@ -1002,7 +1006,8 @@ export class VSSimulation {
         if (!other.alive || this.areAllies(pState.id, other.id)) continue;
         const rel = vSub(other.plane.pos, p.pos);
         const d = vLen(rel);
-        if (d < bestDist && d > 5 && vDot(vNorm(rel), backDir) > 0.22) {
+        const effMax = Math.min(bestDist, other.rogue.stats.stealthDist || 9999);
+        if (d < effMax && d > 5 && vDot(vNorm(rel), backDir) > 0.22) {
           bestDist = d;
           bestTargetPos = other.plane.pos;
         }
@@ -1045,7 +1050,8 @@ export class VSSimulation {
         if (!other.alive || this.areAllies(pState.id, other.id)) continue;
         if (other.plane.pos[1] >= p.pos[1] - 4.0) continue;
         const d = vLen(vSub(other.plane.pos, p.pos));
-        if (d < bestDist) {
+        const effMax = Math.min(bestDist, other.rogue.stats.stealthDist || 9999);
+        if (d < effMax) {
           bestDist = d;
           bestPos = other.plane.pos;
         }
@@ -1334,9 +1340,17 @@ export class VSSimulation {
       this.damagePlayer(pState, null, 999, 'INSEL-KOLLISION', { ignoreInvuln: true });
       if (pState.alive) {
         // Heavy-Cockpit saved the player from island impact: bounce safely upward!
-        p.pos[1] += 18.0;
+        const gHere = getIslandGroundHeight(p.pos[0], p.pos[2]) ?? 0;
+        p.pos[1] = Math.max(p.pos[1] + 18.0, gHere + 18.0);
+        p.sinkVel = 0;
         p.fwd = vNorm([p.fwd[0], Math.max(0.35, Math.abs(p.fwd[1])), p.fwd[2]]);
         orthonormalize(p);
+        if (p.controlStyle === 'chase') {
+          p.chasePitch = Math.max(0.35, Math.asin(clamp(p.fwd[1], -0.92, 0.92)));
+          p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
+          const cp = Math.cos(p.chasePitch);
+          p.chaseDir = vNorm([Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp]);
+        }
       }
       return;
     }
@@ -1452,7 +1466,13 @@ export class VSSimulation {
 
     for (const ps of this.players.values()) {
       const pDt = (freezeOwner !== null && ps.id !== freezeOwner) ? 0 : dt;
-      if (pDt > 0) this.stepPlayer(ps, pDt);
+      if (pDt > 0) {
+        this.stepPlayer(ps, pDt);
+      } else {
+        // Still decay hit-invuln & flash message timer on frozen Time-Stop victims!
+        if (ps.plane.invuln > 0) ps.plane.invuln = Math.max(0, ps.plane.invuln - dt);
+        if (ps.flashTimer > 0) ps.flashTimer = Math.max(0, ps.flashTimer - dt);
+      }
     }
 
     // Optional AI jets & SAMs (frozen during Time-Booster!)
@@ -1520,7 +1540,8 @@ export class VSSimulation {
       }
       pr.prevPos = [...pr.pos];
       pr.pos = vAdd(pr.pos, vMul(pr.vel, prDt));
-      if (pr.pos[1] <= 0.2) {
+      const prGround = getIslandGroundHeight(pr.pos[0], pr.pos[2]);
+      if (pr.pos[1] <= (prGround !== null ? prGround + 0.3 : 0.2)) {
         pr.alive = false;
         continue;
       }
@@ -1585,7 +1606,8 @@ export class VSSimulation {
       }
       m.prevPos = [...m.pos];
       m.pos = vAdd(m.pos, vMul(m.fwd, m.speed * mDt));
-      if (m.pos[1] <= 0.2) {
+      const mGround = getIslandGroundHeight(m.pos[0], m.pos[2]);
+      if (m.pos[1] <= (mGround !== null ? mGround + 0.4 : 0.2)) {
         m.alive = false;
         if (m.splashRadius > 0) this.detonateSplash(m.ownerId, m.pos, m.splashRadius, m.damage || 12, 'DAVY');
         else this.spawnExplosion(m.pos, 1.8);
@@ -1619,6 +1641,13 @@ export class VSSimulation {
             if (e.hp <= 0) {
               e.alive = false;
               this.spawnExplosion(e.pos, 1.8);
+              const atk = this.players.get(m.ownerId);
+              if (atk) {
+                atk.score += e.points;
+                if (atk.rogue.stats.hasCollectorTank && atk.alive && !atk.rogue.stats.noNormalHeal) {
+                  atk.plane.hp = Math.min(atk.plane.maxHp, atk.plane.hp + atk.rogue.stats.hpPerKill);
+                }
+              }
             }
           }
           break;
@@ -1651,9 +1680,9 @@ export class VSSimulation {
       }
     }
 
-    // Wormholes decay
-    for (const wh of this.wormholes) wh.life -= dt;
-    this.wormholes = this.wormholes.filter((wh) => wh.life > 0);
+    // Wormholes decay (createWormhole uses timer / maxTimer!)
+    for (const wh of this.wormholes) wh.timer -= dt;
+    this.wormholes = this.wormholes.filter((wh) => wh.timer > 0);
 
     // Enemy SAMs (frozen during Time-Booster!)
     if (worldDt > 0) {
@@ -1675,7 +1704,7 @@ export class VSSimulation {
           }
         } else {
           const tgt = this.players.get(sam.targetId);
-          if (tgt && tgt.alive) {
+          if (tgt && tgt.alive && !tgt.rogue.stats.hasStealth) {
             sam.fwd = vNorm(vLerp(sam.fwd, vNorm(vSub(tgt.plane.pos, sam.pos)), Math.min(1, 2.3 * worldDt)));
           }
         }
@@ -1746,6 +1775,8 @@ export class VSSimulation {
           weakspot: ps.weakspot,
           weakspotTier: s.weakspotTier,
           radarRange: s.radarRange,
+          hasStealth: Boolean(s.hasStealth),
+          stealthDist: s.stealthDist || 9999,
           pos: rv(ps.plane.pos),
           fwd: rv3(ps.plane.fwd),
           right: rv3(ps.plane.right),
@@ -1754,7 +1785,7 @@ export class VSSimulation {
           hp: r2(ps.plane.hp),
           maxHp: ps.plane.maxHp,
           shieldHp: r2(ps.plane.shieldHp || 0),
-          shieldMaxHp: r2(ps.plane.shieldMaxHp || 0),
+          shieldMaxHp: ps.plane.shieldMaxHp || 0,
           heavyCharges: ps.plane.heavyCharges || 0,
           selectedSecondary: ps.plane.selectedSecondary || 'none',
           missiles: ps.plane.missiles,
@@ -1827,11 +1858,13 @@ export class VSSimulation {
         id: wh.id,
         pos: rv(wh.pos),
         fwd: rv3(wh.fwd),
-        life: r2(wh.life),
-        maxLife: r2(wh.maxLife),
+        timer: r2(wh.timer),
+        maxTimer: r2(wh.maxTimer),
       })),
       enemySams: this.enemySams.map((s) => ({
         id: s.id,
+        alive: Boolean(s.alive),
+        targetId: s.targetId ?? null,
         pos: rv(s.pos),
         fwd: rv(s.fwd),
         distracted: s.distracted,

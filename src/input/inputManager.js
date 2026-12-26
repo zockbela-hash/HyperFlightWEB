@@ -233,6 +233,8 @@ export class InputManager {
     }
 
     if (!this.active) {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (!e.repeat && (e.code === 'KeyR' || e.code === 'Space' || e.code === 'Enter')) {
         if (this.onQuickKey) this.onQuickKey(e.code === 'KeyR' ? 'restart' : 'start');
       }

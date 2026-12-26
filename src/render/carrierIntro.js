@@ -310,6 +310,12 @@ export class CarrierLaunchIntro {
     this.finish();
   }
 
+  cancel() {
+    this.onDone = null;
+    if (!this.active) return;
+    this.finish();
+  }
+
   finish() {
     this.active = false;
     this.root.visible = false;
@@ -437,7 +443,7 @@ export class CarrierLaunchIntro {
 
     // Update ocean & sky correctly using real wrapper APIs!
     sim.timeElapsed += dt;
-    this.renderer.sky.update(cam.position, sim.clouds);
+    this.renderer.sky.update(cam.position, sim.clouds, this.renderer.scene);
     this.renderer.ocean.update(sim.timeElapsed, [0, camY, -camZ], cam.position);
 
     // Lock 3D cockpit directly to camera frame

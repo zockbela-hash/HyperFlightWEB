@@ -431,8 +431,11 @@ export class ControlSettingsUI {
     this.cancelCapture();
     this.editingLayout = true;
     const startEl = this.$('start-screen');
+    const pauseEl = this.$('pause-screen');
     this._startWasVisible = startEl && !startEl.classList.contains('hidden');
+    this._pauseWasVisible = pauseEl && !pauseEl.classList.contains('hidden');
     if (this._startWasVisible) startEl.classList.add('hidden');
+    if (this._pauseWasVisible) pauseEl.classList.add('hidden');
     this.modal.classList.add('hidden');
     this.layoutBar.classList.remove('hidden');
     this.touchUi.classList.remove('hidden');
@@ -444,12 +447,16 @@ export class ControlSettingsUI {
     this.editingLayout = false;
     this.layoutBar.classList.add('hidden');
     this.touchUi.classList.remove('layout-editing');
-    if (this.input.mode !== 'touch' || this._startWasVisible) {
+    if (this.input.mode !== 'touch' || this._startWasVisible || this._pauseWasVisible) {
       this.touchUi.classList.add('hidden');
     }
     if (this._startWasVisible) {
       this.$('start-screen')?.classList.remove('hidden');
       this._startWasVisible = false;
+    }
+    if (this._pauseWasVisible) {
+      this.$('pause-screen')?.classList.remove('hidden');
+      this._pauseWasVisible = false;
     }
     this.modal.classList.remove('hidden');
     this.syncSlidersFromSettings();

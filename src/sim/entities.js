@@ -325,14 +325,23 @@ export function createHomingMissile(pos, fwd, targetId = null, speed = 118.0, {
 }
 
 export function createBomb(owner, pos, vel, damage = 14.0, splashRadius = 18.0) {
+  let dmg = damage;
+  let splash = splashRadius;
+  if (damage && typeof damage === 'object') {
+    dmg = Number.isFinite(damage.damage) ? damage.damage : 14.0;
+    splash = Number.isFinite(damage.splashRadius) ? damage.splashRadius : splashRadius;
+  } else {
+    dmg = Number.isFinite(dmg) ? dmg : 14.0;
+    splash = Number.isFinite(splash) ? splash : 18.0;
+  }
   return {
     id: nextId(),
     owner,
     pos: [pos[0], pos[1], pos[2]],
     prevPos: [pos[0], pos[1], pos[2]],
     vel: [vel[0], vel[1], vel[2]],
-    damage,
-    splashRadius,
+    damage: dmg,
+    splashRadius: splash,
     life: 8.0,
     alive: true,
   };

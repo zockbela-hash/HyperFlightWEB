@@ -31,6 +31,10 @@ const MIME = {
   '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.wasm': 'application/wasm',
   '.ico': 'image/x-icon',
 };
 
@@ -370,6 +374,14 @@ export class HyperFlightVSServer {
       }
       if (typeof msg.color === 'string' && msg.color.startsWith('#')) {
         client.color = msg.color;
+      }
+      if (this.phase === 'playing') {
+        const ps = this.sim.players.get(client.id);
+        if (ps) {
+          ps.name = client.name;
+          ps.team = client.team;
+          ps.color = client.color;
+        }
       }
       this.broadcastLobby();
       return;

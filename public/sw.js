@@ -1,5 +1,5 @@
 // Service Worker enabling full offline launch & PWA installability on iPad (GitHub Pages / HTTPS).
-const CACHE = 'hyperflightweb-v2.0.1';
+const CACHE = 'hyperflightweb-v2.0.2';
 const PRECACHE = [
   './',
   './index.html',
@@ -30,6 +30,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
 
   event.respondWith(
     fetch(event.request)
@@ -44,9 +45,10 @@ self.addEventListener('fetch', (event) => {
         const cached = await caches.match(event.request);
         if (cached) return cached;
         if (event.request.mode === 'navigate') {
-          return (await caches.match('./index.html')) || caches.match('./');
+          const fallback = (await caches.match('./index.html')) || (await caches.match('./'));
+          if (fallback) return fallback;
         }
-        return undefined;
+        return new Response('Offline', { status: 503, statusText: 'Offline' });
       }),
   );
 });

@@ -316,7 +316,7 @@ export class GameHUD {
       const el = this.$(id);
       if (el) el.textContent = text;
     };
-    setText('lbl-lock-hint', isTouch ? 'Ziel' : `Ziel ${lbl('toggleLock')}`);
+    setText('lbl-lock-hint', isTouch ? 'Sek.' : `Sek. ${lbl('toggleLock')}`);
     setText('lbl-flare-hint', isTouch ? 'Flares' : `Flares ${lbl('flare')}`);
     setText('lbl-restart-hint', isGp ? 'NOCHMAL ABHEBEN [A]' : isTouch ? 'NOCHMAL ABHEBEN' : 'NOCHMAL ABHEBEN [R]');
     setText('lbl-pause-resume-hint', isGp ? 'START' : isTouch ? 'TIPPEN' : 'ESC');
@@ -340,15 +340,15 @@ export class GameHUD {
       this.elControlsGrid.innerHTML = `
         <div class="ctrl-row"><span class="ctrl-key">Maus</span><span class="ctrl-desc">${style === 'chase' ? 'Zielkreis (Verfolgend)' : 'Fadenkreuz & Zielen'}</span></div>
         <div class="ctrl-row"><span class="ctrl-key">LMB / ${kb('shoot')}</span><span class="ctrl-desc">Bordkanone (Kugeln)</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">RMB / ${kb('missile')}</span><span class="ctrl-desc">Zielsuchrakete</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">${kb('toggleLock')} / ${kb('flare')}</span><span class="ctrl-desc">Zielerfassung / Flares</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">RMB / ${kb('missile')}</span><span class="ctrl-desc">Sekundärwaffe feuern</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('toggleLock')} / ${kb('flare')}</span><span class="ctrl-desc">Sek. wechseln / Flares</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('boost')} / ${kb('brake')}</span><span class="ctrl-desc">Nachbrenner / Luftbremse</span></div>
         <div class="ctrl-row"><span class="ctrl-key">2x ${kb('left')}/${kb('right')}/${kb('down')}/${kb('up')}</span><span class="ctrl-desc">Rolle / 3D-Drift / 180°</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('rollL')} / ${kb('rollR')} / ${kb('level')}</span><span class="ctrl-desc">Rolle L/R / Stabilisieren</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('photo')} / ESC</span><span class="ctrl-desc">Fotomodus / Pause</span></div>
       `;
       this.elFooter.innerHTML =
-        `<strong>[Maus]</strong> ${style === 'chase' ? 'Zielkreis' : 'Zielen'} &nbsp;<strong>[LMB/${kb('shoot')}]</strong> Kanone &nbsp;<strong>[RMB/${kb('missile')}]</strong> Rakete &nbsp;<strong>[${kb('toggleLock')}]</strong> Ziel &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('photo')}]</strong> Foto &nbsp;<strong>[ESC]</strong> Pause`;
+        `<strong>[Maus]</strong> ${style === 'chase' ? 'Zielkreis' : 'Zielen'} &nbsp;<strong>[LMB/${kb('shoot')}]</strong> Kanone &nbsp;<strong>[RMB/${kb('missile')}]</strong> Sek. feuern &nbsp;<strong>[${kb('toggleLock')}]</strong> Sek. wechseln &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('photo')}]</strong> Foto &nbsp;<strong>[ESC]</strong> Pause`;
     } else if (mode === 'keyboard') {
       this.elControlsGrid.innerHTML = `
         <div class="ctrl-row"><span class="ctrl-key">${kb('up')}${kb('left')}${kb('down')}${kb('right')} / Pfeile</span><span class="ctrl-desc">${style === 'chase' ? 'Zielkreis (Verfolgend)' : `Fadenkreuz (${kb('up')} = Loop)`}</span></div>
@@ -357,29 +357,29 @@ export class GameHUD {
         <div class="ctrl-row"><span class="ctrl-key">2x ${kb('up')}</span><span class="ctrl-desc">Schnelle 180°-Wende</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('boost')} / ${kb('brake')}</span><span class="ctrl-desc">Nachbrenner / Luftbremse</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('shoot')}</span><span class="ctrl-desc">Bordkanone (Kugeln)</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">${kb('toggleLock')} / ${kb('missile')} / ${kb('flare')}</span><span class="ctrl-desc">Ziel / Rakete / Flares</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${kb('toggleLock')} / ${kb('missile')} / ${kb('flare')}</span><span class="ctrl-desc">Sek. wechseln / Feuern / Flares</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${kb('rollL')} / ${kb('rollR')} / ${kb('level')} / ${kb('photo')}</span><span class="ctrl-desc">Rolle / Stabil. / Foto</span></div>
       `;
       this.elFooter.innerHTML =
-        `<strong>[${kb('up')}${kb('left')}${kb('down')}${kb('right')}]</strong> Steuern (2x: Tricks) &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('shoot')}]</strong> Kanone &nbsp;<strong>[${kb('toggleLock')}]</strong> Ziel &nbsp;<strong>[${kb('missile')}]</strong> Rakete &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[ESC]</strong> Pause`;
+        `<strong>[${kb('up')}${kb('left')}${kb('down')}${kb('right')}]</strong> Steuern (2x: Tricks) &nbsp;<strong>[${kb('boost')}/${kb('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${kb('shoot')}]</strong> Kanone &nbsp;<strong>[${kb('toggleLock')}]</strong> Sek. wechseln &nbsp;<strong>[${kb('missile')}]</strong> Sek. feuern &nbsp;<strong>[${kb('flare')}]</strong> Flares &nbsp;<strong>[ESC]</strong> Pause`;
     } else if (mode === 'gamepad') {
       this.elControlsGrid.innerHTML = `
         <div class="ctrl-row"><span class="ctrl-key">L-Stick</span><span class="ctrl-desc">${style === 'chase' ? 'Zielkreis (Verfolgend)' : 'Steuern & Fadenkreuz'}</span></div>
         <div class="ctrl-row"><span class="ctrl-key">R-Stick</span><span class="ctrl-desc">Rollen / Foto-Kamera</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${gp('shoot')}</span><span class="ctrl-desc">Bordkanone (Kugeln)</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">${gp('missile')}</span><span class="ctrl-desc">Zielsuchrakete</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${gp('missile')}</span><span class="ctrl-desc">Sekundärwaffe feuern</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${gp('boost')} / ${gp('brake')}</span><span class="ctrl-desc">Nachbrenner / Bremse</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">${gp('toggleLock')} / ${gp('flare')}</span><span class="ctrl-desc">Zielerfassung / Flares</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">${gp('toggleLock')} / ${gp('flare')}</span><span class="ctrl-desc">Sek. wechseln / Flares</span></div>
         <div class="ctrl-row"><span class="ctrl-key">${gp('cobra')} (halten)</span><span class="ctrl-desc">3D-Drift (Pitch/Yaw/Roll)</span></div>
         <div class="ctrl-row"><span class="ctrl-key">D-PAD ← / → / ↑</span><span class="ctrl-desc">Rolle L/R / 180°</span></div>
       `;
       this.elFooter.innerHTML =
-        `<strong>[L-Stick]</strong> ${style === 'chase' ? 'Zielkreis' : 'Steuern'} &nbsp;<strong>[${gp('shoot')}]</strong> Kanone &nbsp;<strong>[${gp('missile')}]</strong> Rakete &nbsp;<strong>[${gp('boost')}/${gp('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${gp('toggleLock')}]</strong> Ziel &nbsp;<strong>[${gp('flare')}]</strong> Flares &nbsp;<strong>[${gp('photo')}]</strong> Foto &nbsp;<strong>[START]</strong> Pause`;
+        `<strong>[L-Stick]</strong> ${style === 'chase' ? 'Zielkreis' : 'Steuern'} &nbsp;<strong>[${gp('shoot')}]</strong> Kanone &nbsp;<strong>[${gp('missile')}]</strong> Sek. feuern &nbsp;<strong>[${gp('boost')}/${gp('brake')}]</strong> Schub/Bremse &nbsp;<strong>[${gp('toggleLock')}]</strong> Sek. wechseln &nbsp;<strong>[${gp('flare')}]</strong> Flares &nbsp;<strong>[${gp('photo')}]</strong> Foto &nbsp;<strong>[START]</strong> Pause`;
     } else {
       this.elControlsGrid.innerHTML = `
         <div class="ctrl-row"><span class="ctrl-key">Stick links</span><span class="ctrl-desc">${style === 'chase' ? 'Zielkreis (Verfolgend)' : 'Steuern & Fadenkreuz'}</span></div>
         <div class="ctrl-row"><span class="ctrl-key">FEUER</span><span class="ctrl-desc">Bordkanone (halten)</span></div>
-        <div class="ctrl-row"><span class="ctrl-key">ZIEL / RAK</span><span class="ctrl-desc">Lock-On / Zielsuchrakete</span></div>
+        <div class="ctrl-row"><span class="ctrl-key">SEK. / FEUER II</span><span class="ctrl-desc">Sek. wechseln / abfeuern</span></div>
         <div class="ctrl-row"><span class="ctrl-key">FLARE</span><span class="ctrl-desc">SAM-Täuschkörper</span></div>
         <div class="ctrl-row"><span class="ctrl-key">BOOST / BREMS</span><span class="ctrl-desc">Nachbrenner / Luftbremse</span></div>
         <div class="ctrl-row"><span class="ctrl-key">SETUP</span><span class="ctrl-desc">Größe & Position anpassen</span></div>
@@ -538,14 +538,16 @@ export class GameHUD {
     if (sim.boss && sim.boss.alive) {
       this.elBossWrap.classList.remove('hidden');
       this.elBossName.textContent = sim.boss.name;
-      this.elBossHpText.textContent = `${sim.boss.hp}/${sim.boss.maxHp}`;
+      this.elBossHpText.textContent = `${Math.ceil(Math.max(0, sim.boss.hp))}/${sim.boss.maxHp}`;
       this.elBossFill.style.width = `${Math.max(0, (sim.boss.hp / sim.boss.maxHp) * 100)}%`;
     } else {
       this.elBossWrap.classList.add('hidden');
     }
 
-    // Incoming SAM warning
-    const activeSams = sim.enemySams.filter((s) => s.alive && !s.distracted);
+    // Incoming SAM warning (in VS, only warn if aimed at the local player!)
+    const activeSams = sim.enemySams.filter((s) => (
+      s.alive !== false && !s.distracted && (!sim.isVS || !s.targetId || s.targetId === sim.myPlayerId)
+    ));
     if (activeSams.length > 0) {
       const minD = Math.min(...activeSams.map((s) => vLen(vSub(s.pos, p.pos))));
       const blink = Math.floor(sim.timeElapsed * 8) % 2 === 0;

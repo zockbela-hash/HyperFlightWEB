@@ -100,6 +100,7 @@ export class RogueliteState {
     }
 
     const pickedSlots = new Set();
+    const usedSetColors = new Set();
     const cards = [];
     for (const partId of pool) {
       if (cards.length >= 3) break;
@@ -110,8 +111,11 @@ export class RogueliteState {
       pickedSlots.add(part.slot);
 
       if (this.loadout[part.slot] !== null) {
-        // Player already has a part in this slot (even a different version) -> swap for random Upgrade Set!
-        const setKey = SET_KEYS[Math.floor(Math.random() * SET_KEYS.length)];
+        // Player already has a part in this slot (even a different version) -> swap for distinct Upgrade Set!
+        const availSets = SET_KEYS.filter((k) => !usedSetColors.has(k));
+        const srcSets = availSets.length > 0 ? availSets : SET_KEYS;
+        const setKey = srcSets[Math.floor(Math.random() * srcSets.length)];
+        usedSetColors.add(setKey);
         const setMeta = UPGRADE_SETS[setKey];
         cards.push({
           kind: 'set',
@@ -136,6 +140,11 @@ export class RogueliteState {
       }
     }
     return cards;
+  }
+
+  /** Whether skipping the current level-up modal is allowed (only before spending the batch milestone XP). */
+  get canSkip() {
+    return Boolean(this.levelUpOpen && !this._batchXpSpent);
   }
 
   /** Player selects card 0..2 from the Level-Up modal. */
@@ -193,7 +202,7 @@ export class RogueliteState {
    * Player must survive until the NEXT level milestone, where they will receive ALL skipped picks + 1!
    */
   skipLevelUp() {
-    if (!this.levelUpOpen) return false;
+    if (!this.levelUpOpen || this._batchXpSpent) return false;
     this.skippedLevels += Math.max(1, this.pendingPicks);
     this.pendingPicks = 0;
     this.thresholdIndex += 1;

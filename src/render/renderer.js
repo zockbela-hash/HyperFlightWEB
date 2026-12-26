@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { CAMERA, SUN_DIR } from '../core/constants.js';
 import { enemyHasVisibleWeakspot } from '../core/rogueliteCatalog.js';
+import { getSurfaceType } from '../core/terrain.js';
 import { LowPolyIslands } from './islands.js';
 import { applySimBasis, simToThreeVec3 } from './lowpoly.js';
 import {
@@ -196,10 +197,37 @@ export class GameRenderer {
     }
   }
 
+  disposeObject3D(root, skipMats = null) {
+    if (!root) return;
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    root.traverse((obj) => {
+      if (obj.userData?._origMat) {
+        obj.material = obj.userData._origMat;
+        delete obj.userData._origMat;
+      }
+      if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+        disposedGeos.add(obj.geometry);
+        obj.geometry.dispose?.();
+      }
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat || mat === this.weakspotMat || (skipMats && skipMats.has(mat)) || disposedMats.has(mat)) continue;
+          disposedMats.add(mat);
+          mat.dispose?.();
+        }
+      }
+    });
+  }
+
   ensurePlayerJetMesh(loadout = {}, teamColor = null) {
     const sig = getLoadoutSignature(loadout, teamColor);
     if (this.playerMesh?.userData?.loadoutKey === sig) return;
-    if (this.playerMesh) this.scene.remove(this.playerMesh);
+    if (this.playerMesh) {
+      this.scene.remove(this.playerMesh);
+      this.disposeObject3D(this.playerMesh);
+    }
     this.playerMesh = createModularJetModel(loadout, { teamColor });
     this.scene.add(this.playerMesh);
   }
@@ -475,8 +503,8 @@ export class GameRenderer {
     const loadout = sim.roguelite?.loadout || sim.loadout || {};
     const weakspotTier = sim.roguelite?.stats?.weakspotTier ?? (sim.weakspotTier ?? -1);
 
-    // Hot-swap modular player jet if modules changed!
-    this.ensurePlayerJetMesh(loadout);
+    // Hot-swap modular player jet if modules or team color changed!
+    this.ensurePlayerJetMesh(loadout, sim.teamColor || null);
 
     // Player jet + damage blink + modular animations
     simToThreeVec3(p.pos, this.playerMesh.position);
@@ -560,12 +588,16 @@ export class GameRenderer {
         m.userData._flashing = flashOn;
         m.traverse((child) => {
           if (child.isMesh && child.material && 'emissive' in child.material) {
+            if (child.userData._origEmHex === undefined) {
+              child.userData._origEmHex = child.material.emissive.getHex();
+              child.userData._origEmInt = child.material.emissiveIntensity;
+            }
             if (flashOn) {
               child.material.emissive.setHex(0xffffff);
               child.material.emissiveIntensity = 0.65;
-            } else if (child.material.emissiveIntensity > 0.5 && e.kind !== 'fighter' && e.kind !== 'ace') {
-              child.material.emissive.setHex(0x000000);
-              child.material.emissiveIntensity = 0.0;
+            } else {
+              child.material.emissive.setHex(child.userData._origEmHex);
+              child.material.emissiveIntensity = child.userData._origEmInt;
             }
           }
         });
@@ -574,6 +606,7 @@ export class GameRenderer {
     for (const [id, m] of this.enemyMeshes.entries()) {
       if (!activeEnemies.has(id)) {
         this.scene.remove(m);
+        this.disposeObject3D(m);
         this.enemyMeshes.delete(id);
       }
     }
@@ -582,7 +615,10 @@ export class GameRenderer {
     if (sim.boss && sim.boss.alive) {
       const b = sim.boss;
       if (this.bossId !== b.id) {
-        if (this.bossMesh) this.scene.remove(this.bossMesh);
+        if (this.bossMesh) {
+          this.scene.remove(this.bossMesh);
+          this.disposeObject3D(this.bossMesh);
+        }
         this.bossMesh = b.kind === 'zeppelin' ? createZeppelinBossModel() : createBattleshipBossModel();
         this.bossId = b.id;
         this.scene.add(this.bossMesh);
@@ -620,20 +656,28 @@ export class GameRenderer {
         }
       }
       const bFlash = b.hitFlash > 0;
-      this.bossMesh.traverse((child) => {
-        if (child.isMesh && child.material && 'emissive' in child.material) {
-          if (bFlash) {
-            child.material.emissive.setHex(0xffeedd);
-            child.material.emissiveIntensity = 0.7;
-          } else {
-            child.material.emissive.setHex(0x000000);
-            child.material.emissiveIntensity = 0.0;
+      if (bFlash || this.bossMesh.userData._flashing) {
+        this.bossMesh.userData._flashing = bFlash;
+        this.bossMesh.traverse((child) => {
+          if (child.isMesh && child.material && 'emissive' in child.material) {
+            if (child.userData._origEmHex === undefined) {
+              child.userData._origEmHex = child.material.emissive.getHex();
+              child.userData._origEmInt = child.material.emissiveIntensity;
+            }
+            if (bFlash) {
+              child.material.emissive.setHex(0xffeedd);
+              child.material.emissiveIntensity = 0.7;
+            } else {
+              child.material.emissive.setHex(child.userData._origEmHex);
+              child.material.emissiveIntensity = child.userData._origEmInt;
+            }
           }
-        }
-      });
+        });
+      }
       this.applyWeakspotHighlight(this.bossMesh, b, weakspotTier, sim.timeElapsed);
     } else if (this.bossMesh) {
       this.scene.remove(this.bossMesh);
+      this.disposeObject3D(this.bossMesh);
       this.bossMesh = null;
       this.bossId = null;
     }
@@ -773,6 +817,7 @@ export class GameRenderer {
     for (const [id, m] of this.wormholeMeshes.entries()) {
       if (!activeWh.has(id)) {
         this.scene.remove(m);
+        this.disposeObject3D(m);
         this.wormholeMeshes.delete(id);
       }
     }
@@ -822,6 +867,7 @@ export class GameRenderer {
   clearRemotePlayers() {
     for (const m of this.remotePlayerMeshes.values()) {
       this.scene.remove(m);
+      this.disposeObject3D(m);
     }
     this.remotePlayerMeshes.clear();
     this._vsSmooth.clear();
@@ -833,13 +879,18 @@ export class GameRenderer {
   }
 
   clearDynamicEntities() {
+    for (const map of [this.enemyMeshes, this.wormholeMeshes]) {
+      for (const m of map.values()) {
+        this.scene.remove(m);
+        this.disposeObject3D(m);
+      }
+      map.clear();
+    }
     for (const map of [
-      this.enemyMeshes,
       this.projMeshes,
       this.missileMeshes,
       this.bombMeshes,
       this.xpOrbMeshes,
-      this.wormholeMeshes,
       this.samMeshes,
       this.flareMeshes,
     ]) {
@@ -848,6 +899,7 @@ export class GameRenderer {
     }
     if (this.bossMesh) {
       this.scene.remove(this.bossMesh);
+      this.disposeObject3D(this.bossMesh);
       this.bossMesh = null;
       this.bossId = null;
     }
@@ -990,16 +1042,9 @@ export class GameRenderer {
     this.ocean.update(renderTime, me.pos, this.camera.position);
     this.islands.update(me.pos);
 
-    // Hot-swap local VS player modular jet
-    this.ensurePlayerJetMesh(me.loadout || {}, me.color || null);
-
-    // Local player jet + wingtip contrails / damage smoke
-    this.playerMesh.visible = me.alive && !(me.invuln > 0 && Math.floor(renderTime * 12) % 2 === 0);
+    // Local player jet color & wingtip contrails / damage smoke (syncEntities handles mesh build & transform ONCE!)
+    const localTeamCol = state.rules.teamMode === 'teams' ? (me.team === 'red' ? '#ef4444' : '#38bdf8') : (me.color || null);
     if (me.alive) {
-      simToThreeVec3(me.pos, this.playerMesh.position);
-      applySimBasis(this.playerMesh, me.right, me.up, me.fwd);
-      this.updateAfterburners(this.playerMesh, me.speed, me.speed > 65 || me.boosting || (me.timeFreezeTimer || 0) > 0, renderTime);
-      this.updateModularJetFX(this.playerMesh, me, renderTime);
       if (me.speed > 56 && Math.random() < contrailRate) {
         for (const side of [-2.2, 2.2]) {
           this._addVsParticle(
@@ -1026,7 +1071,10 @@ export class GameRenderer {
       const wantSig = getLoadoutSignature(rp.loadout || {}, teamCol);
       let m = this.remotePlayerMeshes.get(rp.id);
       if (!m || m.userData?.loadoutKey !== wantSig) {
-        if (m) this.scene.remove(m);
+        if (m) {
+          this.scene.remove(m);
+          this.disposeObject3D(m);
+        }
         m = createModularJetModel(rp.loadout || {}, { teamColor: teamCol });
         this.remotePlayerMeshes.set(rp.id, m);
         this.scene.add(m);
@@ -1063,6 +1111,7 @@ export class GameRenderer {
     for (const [id, m] of this.remotePlayerMeshes.entries()) {
       if (!activeRemote.has(id)) {
         this.scene.remove(m);
+        this.disposeObject3D(m);
         this.remotePlayerMeshes.delete(id);
       }
     }
@@ -1135,13 +1184,16 @@ export class GameRenderer {
           );
         }
         if (ex.pos[1] < 6.0) {
-          this._vsWaterPlumes.push({
-            id: `wp:${ex.id}`,
-            pos: [ex.pos[0], 0, ex.pos[2]],
-            scale: ex.radius > 4 ? 1.15 : 0.75,
-            timer: 2.0,
-            maxTimer: 2.0,
-          });
+          const surf = getSurfaceType(ex.pos[0], ex.pos[2]);
+          if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
+            this._vsWaterPlumes.push({
+              id: `wp:${ex.id}`,
+              pos: [ex.pos[0], 0, ex.pos[2]],
+              scale: ex.radius > 4 ? 1.15 : 0.75,
+              timer: 2.0,
+              maxTimer: 2.0,
+            });
+          }
         }
       }
     }
@@ -1171,6 +1223,7 @@ export class GameRenderer {
       timeElapsed: renderTime,
       photoMode: false,
       loadout: me.loadout || {},
+      teamColor: localTeamCol,
       weakspotTier: myWsTier,
       plane: { ...me, invuln: 0 },
       enemies: smoothEnemies,

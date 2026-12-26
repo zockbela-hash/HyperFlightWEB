@@ -74,6 +74,8 @@ export class GameSimulation {
   reset() {
     resetEntityIds();
     this.roguelite = new RogueliteState();
+    this._heavyInitialized = false;
+    this._homingInitialized = false;
     this.plane = createPlane(1);
     this.syncRogueliteToPlane({ init: true });
 
@@ -320,13 +322,13 @@ export class GameSimulation {
     ];
   }
 
-  /** Applies Super-HUD-Cockpit CRIT bonus if hitPos lands inside the target's glowing weakspot. */
-  computeWeakspotDamage(target, hitPos, baseDamage) {
+  /** Applies Super-HUD-Cockpit CRIT bonus if hit segment lands inside the target's glowing weakspot. */
+  computeWeakspotDamage(target, hitPos, baseDamage, prevPos = null) {
     const st = this.roguelite.stats;
     if (!st.hasSuperHud || !target.weakspot) return { dmg: baseDamage, crit: false };
     if (!enemyHasVisibleWeakspot(target.kind, st.weakspotTier)) return { dmg: baseDamage, crit: false };
     const wsPos = this.getWeakspotWorldPos(target);
-    const dist = vLen(vSub(hitPos, wsPos));
+    const dist = prevPos ? distPointToSegment(wsPos, prevPos, hitPos) : vLen(vSub(hitPos, wsPos));
     if (dist <= target.weakspot.radius + 1.8) {
       return { dmg: baseDamage * st.critMultiplier, crit: true };
     }
@@ -1013,7 +1015,7 @@ export class GameSimulation {
           damage: st.homingDamage,
           turnRate: 4.6,
         }));
-        this.showMsg(locked ? 'HOMING-RAKETE! (LOCK)' : 'UNGELENKTE RAKETE (RADAR-CONE FEHLT)', 1.0);
+        this.showMsg(locked ? 'HOMING-RAKETE! (LOCK)' : 'HOMING START! (KEIN LOCK)', 1.0);
         this.events.emit('missile_launch', { locked });
       } else if (p.missiles <= 0) {
         this.showMsg('HOMING-RAKETEN LADEN NACH...', 0.8);
@@ -1260,12 +1262,26 @@ export class GameSimulation {
       const gY = getIslandGroundHeight(bm.pos[0], bm.pos[2]);
       const floorY = gY !== null ? gY : 0.3;
       let detonate = bm.pos[1] <= floorY;
-      if (!detonate && this.boss && this.boss.alive && vLen(vSub(bm.pos, this.boss.pos)) < (this.boss.radius || 12) + 4) {
-        detonate = true;
+      if (!detonate && this.boss && this.boss.alive) {
+        const b = this.boss;
+        const segA = vSub(b.pos, vMul(b.fwd, b.halfLen || 0));
+        const segB = vAdd(b.pos, vMul(b.fwd, b.halfLen || 0));
+        const hitR = b.kind === 'battleship' ? (b.halfW + 4.0) : ((b.radius || 12) + 4.0);
+        if (distPointToSegment(bm.pos, segA, segB) < hitR) {
+          detonate = true;
+        }
       }
       if (!detonate) {
         for (const e of this.enemies) {
-          if (e.alive && vLen(vSub(bm.pos, e.pos)) < (e.kind === 'boat' ? 10 : 5.5)) {
+          if (!e.alive) continue;
+          if (e.kind === 'boat') {
+            const segA = vSub(e.pos, vMul(e.fwd, e.halfLen || 8));
+            const segB = vAdd(e.pos, vMul(e.fwd, e.halfLen || 8));
+            if (bm.pos[1] < (e.height || 5.0) + 4.0 && distPointToSegment([bm.pos[0], 0.0, bm.pos[2]], segA, segB) < (e.halfW || 4) + 3.0) {
+              detonate = true;
+              break;
+            }
+          } else if (vLen(vSub(bm.pos, e.pos)) < 5.5) {
             detonate = true;
             break;
           }
@@ -1682,6 +1698,19 @@ export class GameSimulation {
       this.spawnLandImpact(p.pos, true);
       this.spawnExplosionFx(p.pos, 2.8, 1.05);
       this.damagePlayer('INSEL-KOLLISION!', true);
+      if (!this.gameOver) {
+        const gHere = getIslandGroundHeight(p.pos[0], p.pos[2]) ?? 0;
+        p.pos[1] = Math.max(p.pos[1] + 18.0, gHere + 18.0);
+        p.sinkVel = 0.0;
+        p.fwd = vNorm([p.fwd[0], Math.max(0.35, Math.abs(p.fwd[1])), p.fwd[2]]);
+        orthonormalize(p);
+        if (p.controlStyle === 'chase') {
+          p.chasePitch = Math.max(0.35, Math.asin(clamp(p.fwd[1], -0.92, 0.92)));
+          p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
+          const cp = Math.cos(p.chasePitch);
+          p.chaseDir = vNorm([Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp]);
+        }
+      }
       return;
     }
 
@@ -1771,7 +1800,26 @@ export class GameSimulation {
     // -----------------------------------------------------
     // 5. Boss Update (frozen when Time-Booster is active!)
     // -----------------------------------------------------
-    if (this.boss && this.boss.alive && worldDt > 0) {
+    if (this.boss && this.boss.alive && worldDt <= 0 && st.hasBulletpoint) {
+      const b = this.boss;
+      const segA = vSub(b.pos, vMul(b.fwd, b.halfLen));
+      const segB = vAdd(b.pos, vMul(b.fwd, b.halfLen));
+      const hitBoss = b.kind === 'zeppelin'
+        ? distPointToSegment(p.pos, segA, segB) < b.radius + 1.8 && vDot(p.fwd, vNorm(vSub(b.pos, p.pos))) > 0.35
+        : p.pos[1] < 13.5 && distPointToSegment([p.pos[0], 0.0, p.pos[2]], segA, segB) < b.halfW + 2.5;
+      if (hitBoss) {
+        b.hp -= st.ramDamage;
+        b.hitFlash = 0.28;
+        this.spawnExplosionFx(p.pos, 2.2);
+        this.showMsg(`RAMMANGRIFF! -${Math.round(st.ramDamage)} HP`, 1.2);
+        if (b.hp <= 0) this.destroyBoss();
+        if (b.kind === 'zeppelin') {
+          p.pos = vAdd(p.pos, vMul(vNorm(vSub(p.pos, b.pos)), 10.0));
+        } else {
+          p.pos[1] = 18.0;
+        }
+      }
+    } else if (this.boss && this.boss.alive && worldDt > 0) {
       const b = this.boss;
       b.age += worldDt;
       if (b.hitFlash > 0) b.hitFlash -= worldDt;
@@ -1986,45 +2034,51 @@ export class GameSimulation {
         }
 
         const oldFwd = e.fwd;
+        const stealthVisibleAir = !st.hasStealth || dist <= st.stealthDist;
         if (e.evadeCooldown > 0) e.evadeCooldown -= dt;
 
         // Randomized last-second evasion state machine (no more head-on kamikaze ramming!)
-        if (e.aiState === 'approach') {
-          if (dist < (e.evadeDist || 40) && e.evadeCooldown <= 0) {
-            e.aiState = 'evade';
-            e.evadeTimer = randRange(0.95, 1.65);
-            const away = vNorm(vSub(e.pos, p.pos));
-            const sideSign = Math.random() < 0.5 ? -1.0 : 1.0;
-            const sideVec = vNorm(vCross([0.0, 1.0, 0.0], away));
-            const climb = randRange(0.28, 0.72) * (Math.random() < 0.25 && e.pos[1] > 28 ? -0.5 : 1.0);
-            e.evadeDir = vNorm(vAdd(vAdd(vMul(sideVec, sideSign * randRange(0.8, 1.35)), [0, climb, 0]), vMul(away, 0.35)));
-          }
-        } else if (e.aiState === 'evade') {
-          e.evadeTimer -= dt;
-          if (e.evadeTimer <= 0 || dist > 95.0) {
-            e.aiState = 'reposition';
-            e.evadeTimer = randRange(0.8, 1.5);
-          }
-        } else if (e.aiState === 'reposition') {
-          e.evadeTimer -= dt;
-          if (e.evadeTimer <= 0 || dist > 110.0) {
-            e.aiState = 'approach';
-            e.evadeCooldown = randRange(1.8, 3.6);
-            e.evadeDist = e.kind === 'ace' ? randRange(36, 82) : randRange(26, 68);
-          }
-        }
-
-        if (dist > 1.0) {
-          let targetDir = vNorm(toPlayer);
-          let turnRate = e.kind === 'fighter' ? ENEMIES.FIGHTER.turnRate : ENEMIES.ACE.turnRate;
-          if (e.aiState === 'evade') {
-            targetDir = e.evadeDir;
-            turnRate *= 2.4;
+        if (stealthVisibleAir) {
+          if (e.aiState === 'approach') {
+            if (dist < (e.evadeDist || 40) && e.evadeCooldown <= 0) {
+              e.aiState = 'evade';
+              e.evadeTimer = randRange(0.95, 1.65);
+              const away = vNorm(vSub(e.pos, p.pos));
+              const sideSign = Math.random() < 0.5 ? -1.0 : 1.0;
+              const sideVec = vNorm(vCross([0.0, 1.0, 0.0], away));
+              const climb = randRange(0.28, 0.72) * (Math.random() < 0.25 && e.pos[1] > 28 ? -0.5 : 1.0);
+              e.evadeDir = vNorm(vAdd(vAdd(vMul(sideVec, sideSign * randRange(0.8, 1.35)), [0, climb, 0]), vMul(away, 0.35)));
+            }
+          } else if (e.aiState === 'evade') {
+            e.evadeTimer -= dt;
+            if (e.evadeTimer <= 0 || dist > 95.0) {
+              e.aiState = 'reposition';
+              e.evadeTimer = randRange(0.8, 1.5);
+            }
           } else if (e.aiState === 'reposition') {
-            targetDir = vNorm(vAdd(vMul(vNorm(toPlayer), -0.5), [e.evadeDir[0] * 0.8, 0.25, e.evadeDir[2] * 0.8]));
-            turnRate *= 1.15;
+            e.evadeTimer -= dt;
+            if (e.evadeTimer <= 0 || dist > 110.0) {
+              e.aiState = 'approach';
+              e.evadeCooldown = randRange(1.8, 3.6);
+              e.evadeDist = e.kind === 'ace' ? randRange(36, 82) : randRange(26, 68);
+            }
           }
-          e.fwd = vNorm(vLerp(e.fwd, targetDir, Math.min(1.0, turnRate * dt)));
+
+          if (dist > 1.0) {
+            let targetDir = vNorm(toPlayer);
+            let turnRate = e.kind === 'fighter' ? ENEMIES.FIGHTER.turnRate : ENEMIES.ACE.turnRate;
+            if (e.aiState === 'evade') {
+              targetDir = e.evadeDir;
+              turnRate *= 2.4;
+            } else if (e.aiState === 'reposition') {
+              targetDir = vNorm(vAdd(vMul(vNorm(toPlayer), -0.5), [e.evadeDir[0] * 0.8, 0.25, e.evadeDir[2] * 0.8]));
+              turnRate *= 1.15;
+            }
+            e.fwd = vNorm(vLerp(e.fwd, targetDir, Math.min(1.0, turnRate * dt)));
+          }
+        } else {
+          // Player is stealthed beyond detection radius: patrol gently instead of homing in!
+          e.fwd = vNorm(rotateAxis(e.fwd, [0.0, 1.0, 0.0], 0.25 * dt));
         }
         const turnLat = vDot(vSub(e.fwd, oldFwd), e.right);
         const horizR = vNorm(vCross([0.0, 1.0, 0.0], e.fwd));
@@ -2182,10 +2236,11 @@ export class GameSimulation {
       pr.prevPos = [...pr.pos];
       pr.pos = vAdd(pr.pos, vMul(pr.vel, prDt));
 
-      if (pr.pos[1] <= 0.1) {
+      const prGround = getIslandGroundHeight(pr.pos[0], pr.pos[2]);
+      if (pr.pos[1] <= (prGround !== null ? prGround + 0.3 : 0.1)) {
         pr.alive = false;
         const surf = getSurfaceType(pr.pos[0], pr.pos[2]);
-        if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
+        if (prGround === null && (surf === 'water' || surf === 'lagoon' || surf === 'surf')) {
           this.spawnWaterSplash(pr.pos, false, false);
         } else {
           this.spawnLandImpact(pr.pos, false);
@@ -2202,7 +2257,7 @@ export class GameSimulation {
           const hitR = b.kind === 'zeppelin' ? b.radius + 1.5 : b.halfW + 3.0;
           if (distPointToSegment(pr.pos, segA, segB) < hitR) {
             pr.alive = false;
-            const { dmg, crit } = this.computeWeakspotDamage(b, pr.pos, baseDmg);
+            const { dmg, crit } = this.computeWeakspotDamage(b, pr.pos, baseDmg, pr.prevPos);
             b.hp -= dmg;
             b.hitFlash = crit ? 0.18 : 0.08;
             this.spawnExplosionFx(pr.pos, crit ? 1.15 : 0.55);
@@ -2233,7 +2288,7 @@ export class GameSimulation {
               this.spawnExplosionFx(e.pos, 1.5);
               break;
             }
-            const { dmg, crit } = this.computeWeakspotDamage(e, pr.pos, baseDmg);
+            const { dmg, crit } = this.computeWeakspotDamage(e, pr.pos, baseDmg, pr.prevPos);
             e.hp -= dmg;
             e.hitFlash = crit ? 0.2 : 0.1;
             if (crit) {
@@ -2260,7 +2315,7 @@ export class GameSimulation {
           }
         }
       } else {
-        if (vLen(vSub(pr.pos, p.pos)) < 3.0) {
+        if (distPointToSegment(p.pos, pr.prevPos, pr.pos) < 3.2) {
           pr.alive = false;
           if (p.dodgeInvuln > 0) {
             this.showMsg('AUSGEWICHEN!', 0.7);

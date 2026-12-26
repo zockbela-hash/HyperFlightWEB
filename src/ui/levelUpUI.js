@@ -49,7 +49,13 @@ export class LevelUpUI {
         : `LEVEL-UP // SYSTEM-UPGRADE WÄHLEN`;
     }
     if (this.subEl) {
-      this.subEl.textContent = `AKTUELLE XP: ${Math.floor(rs.xp)} · NÄCHSTES LEVEL AB ${nextReq} XP · ÜBERSPRINGEN SPART XP FÜR SPÄTER`;
+      this.subEl.textContent = rs.canSkip
+        ? `AKTUELLE XP: ${Math.floor(rs.xp)} · NÄCHSTES LEVEL AB ${nextReq} XP · ÜBERSPRINGEN SPART XP FÜR SPÄTER`
+        : `AKTUELLE XP: ${Math.floor(rs.xp)} · XP BEREITS EINGESETZT — WÄHLE DEIN UPGRADE`;
+    }
+    if (this.skipBtn) {
+      this.skipBtn.disabled = !rs.canSkip;
+      this.skipBtn.classList.toggle('hidden', !rs.canSkip);
     }
 
     this.cardsHost.innerHTML = '';

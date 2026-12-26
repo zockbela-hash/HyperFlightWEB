@@ -1,4 +1,4 @@
-// HyperFlightWEB v2.0.0 — Bootstrap wiring Roguelite Single-Player Simulation, Modular 3D Jet,
+// HyperFlightWEB v2.0.2 — Bootstrap wiring Roguelite Single-Player Simulation, Modular 3D Jet,
 // Level-Up Selection & Blueprint Workshop UIs, Integrated VS Multiplayer with Custom Loadouts,
 // Procedural Web Audio Engine, Carrier Launch Intro, Real Pause Screen, Fullscreen,
 // Renderer, InputManager, Cockpit HUD, Settings Modal, Gamepad Navigation, and PWA registration.
@@ -182,7 +182,7 @@ function startVSMatch() {
 }
 
 function returnToMenu() {
-  carrierIntro.skip();
+  carrierIntro.cancel();
   levelUpUI.close();
   workshopUI.close();
   introHud.classList.add('hidden');
@@ -239,7 +239,7 @@ const levelUpUI = new LevelUpUI({
     }
   },
   onSkip: () => {
-    sim.roguelite.skipLevelUp();
+    if (!sim.roguelite.skipLevelUp()) return;
     sound.uiBack();
     levelUpUI.close();
     input.clearAll();
@@ -341,7 +341,12 @@ document.getElementById('btn-pause-workshop')?.addEventListener('click', () => {
 document.getElementById('btn-pause-settings')?.addEventListener('click', openSettingsForCurrentMode);
 document.getElementById('btn-pause-lobby')?.addEventListener('click', () => {
   pauseScreen.classList.add('hidden');
-  input.setActive(false);
+  document.getElementById('vs-hud')?.classList.add('hidden');
+  input.active = false;
+  input.clearAll();
+  appState = 'start';
+  pausedFrom = 'playing';
+  hud.showScreen('start', sim);
   if (vsClient.isHost) vsClient.backToLobby();
   vsUI.openModal();
   vsUI.showLobbyView();
@@ -353,7 +358,6 @@ document.getElementById('btn-pause-restart')?.addEventListener('click', () => {
 document.getElementById('btn-pause-menu')?.addEventListener('click', returnToMenu);
 document.getElementById('btn-skip-intro')?.addEventListener('click', () => carrierIntro.skip());
 document.getElementById('btn-quit')?.addEventListener('click', () => {
-  sound.playUiClick?.();
   if (window.hyperflightDesktop?.quit) {
     window.hyperflightDesktop.quit();
     return;
@@ -385,20 +389,31 @@ sim.events.subscribe((evt) => {
   sound.handleSimEvent(evt, sim.plane?.pos || null);
 });
 
+const anyModalOpen = () => (
+  settingsUI.isOpen
+  || settingsUI.editingLayout
+  || workshopUI.isOpen
+  || levelUpUI.isOpen
+  || !document.getElementById('vs-modal')?.classList.contains('hidden')
+);
+
 input.onQuickKey = (action) => {
   if (action === 'close_settings') {
     if (workshopUI.isOpen) workshopUI.close();
     else settingsUI.close();
   } else if (action === 'esc') {
     if (workshopUI.isOpen) workshopUI.close();
+    else if (!document.getElementById('vs-modal')?.classList.contains('hidden')) vsUI.closeModal();
     else if (levelUpUI.isOpen) return;
     else if (appState === 'intro') carrierIntro.skip();
     else if (appState === 'paused' && !settingsUI.isOpen) resumeFromPause();
     else if (appState === 'playing' || appState === 'vs') openPause();
   } else if (action === 'start') {
+    if (anyModalOpen()) return;
     if (appState === 'intro') carrierIntro.skip();
     else if (appState === 'start') startFlight();
   } else if (action === 'restart' && appState === 'gameover') {
+    if (anyModalOpen()) return;
     startFlight();
   }
 };
@@ -408,6 +423,7 @@ window.addEventListener('keydown', (e) => {
   if (settingsUI.isOpen || settingsUI.editingLayout) return;
   if (e.code === 'Escape' && !e.repeat && !e.defaultPrevented) {
     if (workshopUI.isOpen) workshopUI.close();
+    else if (!document.getElementById('vs-modal')?.classList.contains('hidden')) vsUI.closeModal();
     else if (levelUpUI.isOpen) return;
     else if (appState === 'paused') resumeFromPause();
     else if (appState === 'intro') carrierIntro.skip();
@@ -519,13 +535,23 @@ function loopInner(now) {
           speed: viewMe.speed,
           boosting: viewMe.boosting,
           cobra: viewMe.trick === 'cobra',
-          samThreat: (state.enemySams || []).some((s) => !s.distracted),
+          samThreat: (state.enemySams || []).some((s) => (
+            s.alive !== false && !s.distracted && (!s.targetId || s.targetId === vsClient.playerId)
+          )),
           locking: viewMe.lockEnabled && !viewMe.lockedTargetId,
           locked: Boolean(viewMe.lockEnabled && viewMe.lockedTargetId),
         });
         const isTeams = state.rules?.teamMode === 'teams';
         const remotePlayers = state.players
-          .filter((pl) => pl.id !== vsClient.playerId && pl.alive)
+          .filter((pl) => {
+            if (pl.id === vsClient.playerId || !pl.alive) return false;
+            const isAlly = isTeams && pl.team === viewMe.team;
+            if (!isAlly && pl.hasStealth && viewMe.pos && pl.pos) {
+              const d = Math.hypot(pl.pos[0] - viewMe.pos[0], pl.pos[1] - viewMe.pos[1], pl.pos[2] - viewMe.pos[2]);
+              if (d > (pl.stealthDist || 9999)) return false;
+            }
+            return true;
+          })
           .map((pl) => ({
             id: pl.id,
             name: pl.name,
@@ -536,6 +562,7 @@ function loopInner(now) {
         hud.update({
           ...sim,
           isVS: true,
+          myPlayerId: vsClient.playerId,
           roguelite: null,
           radarRange: viewMe.radarRange || 220,
           timeFrozenByOther: Boolean(state.timeFrozenBy && state.timeFrozenBy !== vsClient.playerId),

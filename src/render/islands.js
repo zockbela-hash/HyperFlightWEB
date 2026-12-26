@@ -237,8 +237,18 @@ export class LowPolyIslands {
       if (!keepKeys.has(key)) {
         if (g) {
           this.group.remove(g);
+          const disposedMats = new Set();
           g.traverse((obj) => {
             if (obj.geometry) obj.geometry.dispose();
+            if (obj.material) {
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const mat of mats) {
+                if (mat && !disposedMats.has(mat)) {
+                  disposedMats.add(mat);
+                  mat.dispose?.();
+                }
+              }
+            }
           });
         }
         this.tiles.delete(key);

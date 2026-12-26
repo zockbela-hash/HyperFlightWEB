@@ -497,9 +497,16 @@ export class VSUI {
     };
     this.client.onError = (msg) => this.setStatus(msg, true);
     this.client.onClose = () => {
+      const wasInMatch = !this.vsHud.classList.contains('hidden');
       this.vsHud.classList.add('hidden');
+      this.vsEnd?.classList.add('hidden');
       this.syncVsMenuButton();
       this.showSetupView();
+      if (wasInMatch) {
+        if (this.onLeaveVS) this.onLeaveVS();
+        this.openModal();
+        this.setStatus('Verbindung zum VS-Server verloren.', true);
+      }
     };
   }
 
@@ -645,6 +652,9 @@ export class VSUI {
       if (p.id === myId || !p.alive) continue;
       const proj = renderer.projectSimPoint([p.pos[0], p.pos[1] + 2.8, p.pos[2]]);
       if (!proj || !proj.inView) continue;
+      const dist = me ? Math.round(vLen(vSub(p.pos, me.pos))) : 0;
+      const ally = rules.teamMode === 'teams' && me && p.team === me.team;
+      if (!ally && p.hasStealth && me && dist > (p.stealthDist || 9999)) continue;
       seen.add(p.id);
       let node = this.tagNodes.get(p.id);
       if (!node) {
@@ -653,8 +663,6 @@ export class VSUI {
         this.elNametags.appendChild(node);
         this.tagNodes.set(p.id, node);
       }
-      const dist = me ? Math.round(vLen(vSub(p.pos, me.pos))) : 0;
-      const ally = rules.teamMode === 'teams' && me && p.team === me.team;
       node.style.left = `${proj.x}px`;
       node.style.top = `${proj.y}px`;
       node.innerHTML = `
