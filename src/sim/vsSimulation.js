@@ -927,10 +927,15 @@ export class VSSimulation {
             cr = vNorm(rotateAxis(cr, cu, yAng));
           }
           cu = vNorm(vCross(cd, cr));
-          if (Math.abs(inY) < 0.08 && Math.abs(cd[1]) < 0.65 && cu[1] > 0.25) {
-            const hr = vNorm(vCross([0, 1, 0], cd));
-            const hu = vCross(cd, hr);
-            cu = vNorm(vLerp(cu, hu, 1.0 - Math.exp(-2.2 * dt)));
+          if (Math.abs(inY) < 0.08 && Math.abs(inX) < 0.08 && !inp.rollL && !inp.rollR && Math.abs(cd[1]) < 0.62) {
+            const hr = vCross([0, 1, 0], cd);
+            if (vLen(hr) > 1e-4) {
+              const hru = vNorm(hr);
+              const huu = vNorm(vCross(cd, hru));
+              const rollErr = Math.atan2(vDot(hru, cu), vDot(huu, cu));
+              const step = clamp(rollErr, -1.8 * dt, 1.8 * dt);
+              cu = vNorm(rotateAxis(cu, cd, step));
+            }
           }
           p.chaseDir = cd;
           p.chaseUp = cu;
@@ -960,10 +965,12 @@ export class VSSimulation {
       if (inp.rollL) {
         p.up = rotateAxis(p.up, p.fwd, 2.8 * s.turnRateScale * dt);
         p.right = rotateAxis(p.right, p.fwd, 2.8 * s.turnRateScale * dt);
+        if (p.controlStyle === 'chase') p.chaseUp = vNorm([...p.up]);
       }
       if (inp.rollR) {
         p.up = rotateAxis(p.up, p.fwd, -2.8 * s.turnRateScale * dt);
         p.right = rotateAxis(p.right, p.fwd, -2.8 * s.turnRateScale * dt);
+        if (p.controlStyle === 'chase') p.chaseUp = vNorm([...p.up]);
       }
       if (inp.level) {
         p.fwd = vNorm([p.fwd[0], 0, p.fwd[2]]);
@@ -1216,9 +1223,10 @@ export class VSSimulation {
             p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - decel * dt);
 
             const ag = s.driftAgilityScale * s.turnRateScale;
-            const pitchIn = inp.useDirectAim
+            const rawPitch = inp.useDirectAim
               ? (Math.abs(inp.aimY || 0) > 0.12 ? clamp(inp.aimY, -1, 1) : 0)
               : (inp.up ? 1 : 0);
+            const pitchIn = (!inp.useDirectAim && inp.kbInvertY) ? -rawPitch : rawPitch;
             if (pitchIn !== 0) {
               p.fwd = rotateAxis(p.fwd, p.right, -pitchIn * 2.5 * ag * dt);
               p.up = rotateAxis(p.up, p.right, -pitchIn * 2.5 * ag * dt);
@@ -1237,6 +1245,8 @@ export class VSSimulation {
               p.up = rotateAxis(p.up, p.fwd, rollIn * 3.1 * ag * dt);
               p.right = rotateAxis(p.right, p.fwd, rollIn * 3.1 * ag * dt);
             }
+            p.turnInputX = yawIn;
+            p.turnInputY = pitchIn;
             orthonormalize(p);
 
             p.sinkVel = Math.min(22, p.sinkVel + (1 - Math.min(1, p.speed / 28)) * 16 * dt);
@@ -1260,14 +1270,16 @@ export class VSSimulation {
         }
         const df = vNorm(p.fwd);
         p.chaseDir = [...df];
+        p.chaseUp = vNorm([...p.up]);
         p.chaseYaw = Math.atan2(df[0], df[2]);
-        p.chasePitch = Math.asin(clamp(df[1], -0.92, 0.92));
+        p.chasePitch = Math.asin(clamp(df[1], -1, 1));
         p.chaseX = 0;
         p.chaseY = 0;
         p.retX = 0;
         p.retY = 0;
         pState.camFwd = vNorm(vLerp(pState.camFwd, vNorm(vLerp(p.driftVec, p.fwd, 0.45)), 1 - Math.exp(-7.5 * dt)));
-        pState.camUp = vNorm(vLerp(pState.camUp, p.trickBaseUp, 1 - Math.exp(-7.5 * dt)));
+        const cobraCamUp = vDot(p.up, p.trickBaseUp) < 0.15 ? p.up : p.trickBaseUp;
+        pState.camUp = vNorm(vLerp(pState.camUp, cobraCamUp, 1 - Math.exp(-7.5 * dt)));
       } else if (p.trick === 'turn180') {
         const u = Math.min(1, p.trickTimer / p.trickDuration);
         if (u < 0.65) {
@@ -1284,8 +1296,9 @@ export class VSSimulation {
         p.pos = vAdd(p.pos, vMul(p.fwd, p.speed * 0.72 * dt));
         const tf = vNorm(p.fwd);
         p.chaseDir = [...tf];
+        p.chaseUp = vNorm([...p.up]);
         p.chaseYaw = Math.atan2(tf[0], tf[2]);
-        p.chasePitch = Math.asin(clamp(tf[1], -0.92, 0.92));
+        p.chasePitch = Math.asin(clamp(tf[1], -1, 1));
         p.chaseX = 0;
         p.chaseY = 0;
         p.retX = 0;
@@ -1301,24 +1314,29 @@ export class VSSimulation {
         const desiredDir = p.chaseDir ? vNorm(p.chaseDir) : [...p.fwd];
         const localX = vDot(desiredDir, p.right);
         const localY = vDot(desiredDir, p.up);
-        const pr = clamp(localY * 5.8 * tr, -3.5 * tr, 3.5 * tr);
-        const yr = clamp(localX * 4.4 * tr, -2.7 * tr, 2.7 * tr);
+        const backDot = vDot(desiredDir, p.fwd);
+        p.turnInputX = clamp(localX * 2.0, -1, 1);
+        p.turnInputY = clamp(localY * 2.0, -1, 1);
+        const loopBoost = backDot < 0 ? (localY >= 0 ? 1 : -1) : 0;
+        const pr = clamp((localY * 6.2 + loopBoost * 2.8) * tr, -3.9 * tr, 3.9 * tr);
+        const yr = clamp(localX * 4.6 * tr, -2.9 * tr, 2.9 * tr);
         p.fwd = rotateAxis(p.fwd, p.right, -pr * dt);
         p.up = rotateAxis(p.up, p.right, -pr * dt);
         p.fwd = rotateAxis(p.fwd, p.up, yr * dt);
         p.right = rotateAxis(p.right, p.up, yr * dt);
         if (!inp.rollL && !inp.rollR) {
-          const loopingOrVertical = Math.abs(p.fwd[1]) > 0.78 || Math.abs(p.turnInputY || 0) > 0.32 || p.up[1] < 0.25;
+          const cuRef = p.chaseUp ? vNorm(p.chaseUp) : [0, 1, 0];
+          const loopingOrVertical = Math.abs(p.fwd[1]) > 0.72 || Math.abs(localY) > 0.25 || cuRef[1] < 0.35 || p.up[1] < 0.35;
           if (!loopingOrVertical) {
             const horizR = vNorm(vCross([0, 1, 0], p.fwd));
             const horizU = vCross(p.fwd, horizR);
             const turnErrX = vDot(desiredDir, horizR);
             const bank = clamp(turnErrX * 2.2, -1.15, 1.15);
             p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-5.5 * dt)));
-          } else if (p.chaseUp) {
-            const projUp = vSub(p.chaseUp, vMul(p.fwd, vDot(p.chaseUp, p.fwd)));
-            if (vLen(projUp) > 0.15) {
-              p.up = vNorm(vLerp(p.up, vNorm(projUp), 1 - Math.exp(-3.0 * dt)));
+          } else {
+            const projUp = vSub(cuRef, vMul(p.fwd, vDot(cuRef, p.fwd)));
+            if (vLen(projUp) > 0.12) {
+              p.up = vNorm(vLerp(p.up, vNorm(projUp), 1 - Math.exp(-6.5 * dt)));
             }
           }
         }
@@ -1326,6 +1344,8 @@ export class VSSimulation {
         const aimDir = this.getAimDir(pState);
         const localX = vDot(aimDir, p.right);
         const localY = vDot(aimDir, p.up);
+        p.turnInputX = clamp(localX * 2.2, -1, 1);
+        p.turnInputY = clamp(localY * 2.2, -1, 1);
         p.fwd = rotateAxis(p.fwd, p.right, -localY * 4.8 * tr * dt);
         p.up = rotateAxis(p.up, p.right, -localY * 4.8 * tr * dt);
         p.fwd = rotateAxis(p.fwd, p.up, localX * 3.8 * tr * dt);
@@ -1345,8 +1365,11 @@ export class VSSimulation {
       p.pos = vAdd(p.pos, vSub(vMul(p.fwd, p.speed * dt), [0, p.sinkVel * dt, 0]));
       if (p.controlStyle === 'chase') {
         const camGoal = p.chaseDir ? vNorm(vLerp(p.fwd, p.chaseDir, 0.55)) : p.fwd;
-        pState.camFwd = vNorm(vLerp(pState.camFwd, camGoal, 1 - Math.exp(-10 * dt)));
-        pState.camUp = vNorm(vLerp(pState.camUp, p.up, 1 - Math.exp(-8 * dt)));
+        const camUpRef = p.chaseUp ? vNorm(p.chaseUp) : p.up;
+        const camUpProj = vSub(camUpRef, vMul(camGoal, vDot(camUpRef, camGoal)));
+        const camUpGoal = vLen(camUpProj) > 0.12 ? vNorm(camUpProj) : p.up;
+        pState.camFwd = vNorm(vLerp(pState.camFwd, camGoal, 1 - Math.exp(-11 * dt)));
+        pState.camUp = vNorm(vLerp(pState.camUp, camUpGoal, 1 - Math.exp(-11 * dt)));
       } else {
         pState.camFwd = vNorm(vLerp(pState.camFwd, p.fwd, 1 - Math.exp(-9 * dt)));
         pState.camUp = vNorm(vLerp(pState.camUp, p.up, 1 - Math.exp(-9 * dt)));

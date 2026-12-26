@@ -838,12 +838,18 @@ export class GameSimulation {
             cd = vNorm(rotateAxis(cd, cu, yAng));
             cr = vNorm(rotateAxis(cr, cu, yAng));
           }
-          // Re-orthonormalize & softly keep horizon level only during gentle horizontal cruising
+          // Re-orthonormalize & gently roll back upright around cd ONLY when stick is released & near horizontal
           cu = vNorm(vCross(cd, cr));
-          if (Math.abs(inY) < 0.08 && Math.abs(cd[1]) < 0.65 && cu[1] > 0.25) {
-            const hr = vNorm(vCross([0, 1, 0], cd));
-            const hu = vCross(cd, hr);
-            cu = vNorm(vLerp(cu, hu, 1.0 - Math.exp(-2.2 * dt)));
+          if (Math.abs(inY) < 0.08 && Math.abs(inX) < 0.08 && !inp.rollL && !inp.rollR && Math.abs(cd[1]) < 0.62) {
+            const hr = vCross([0, 1, 0], cd);
+            if (vLen(hr) > 1e-4) {
+              const hru = vNorm(hr);
+              const huu = vNorm(vCross(cd, hru));
+              // Signed angle from current cu to upright huu around forward axis cd
+              const rollErr = Math.atan2(vDot(hru, cu), vDot(huu, cu));
+              const step = clamp(rollErr, -1.8 * dt, 1.8 * dt);
+              cu = vNorm(rotateAxis(cu, cd, step));
+            }
           }
           p.chaseDir = cd;
           p.chaseUp = cu;
@@ -887,11 +893,13 @@ export class GameSimulation {
         const ang = 2.8 * dt;
         p.up = rotateAxis(p.up, p.fwd, ang);
         p.right = rotateAxis(p.right, p.fwd, ang);
+        if (p.controlStyle === 'chase') p.chaseUp = vNorm([...p.up]);
       }
       if (inp.rollR) {
         const ang = -2.8 * dt;
         p.up = rotateAxis(p.up, p.fwd, ang);
         p.right = rotateAxis(p.right, p.fwd, ang);
+        if (p.controlStyle === 'chase') p.chaseUp = vNorm([...p.up]);
       }
       if (inp.level) {
         const horiz = vNorm([p.fwd[0], 0.0, p.fwd[2]]);
@@ -905,6 +913,7 @@ export class GameSimulation {
         p.chaseYaw = Math.atan2(horiz[0], horiz[2]);
         p.chasePitch = 0.0;
         p.chaseDir = [...horiz];
+        p.chaseUp = [...p.up];
         this.showMsg('STABILISIERT', 0.8);
       }
     }
@@ -1539,9 +1548,10 @@ export class GameSimulation {
             p.speed = Math.max(PLAYER.SPEED_STALL_MIN, p.speed - bleedRate * dt);
             const ag = st.driftAgilityScale * st.turnRateScale;
 
-            const pitchIn = inp.useDirectAim
+            const rawPitch = inp.useDirectAim
               ? (Math.abs(inp.aimY) > 0.12 ? clamp(inp.aimY, -1.0, 1.0) : 0.0)
               : (inp.up ? 1.0 : 0.0);
+            const pitchIn = (!inp.useDirectAim && inp.kbInvertY) ? -rawPitch : rawPitch;
             if (pitchIn !== 0.0) {
               const pitchAng = -pitchIn * 2.5 * ag * dt;
               p.fwd = rotateAxis(p.fwd, p.right, pitchAng);
@@ -1603,8 +1613,9 @@ export class GameSimulation {
 
         const df = vNorm(p.fwd);
         p.chaseDir = [...df];
+        p.chaseUp = vNorm([...p.up]);
         p.chaseYaw = Math.atan2(df[0], df[2]);
-        p.chasePitch = Math.asin(clamp(df[1], -0.92, 0.92));
+        p.chasePitch = Math.asin(clamp(df[1], -1, 1));
         p.chaseX = 0.0;
         p.chaseY = 0.0;
         p.retX = 0.0;
@@ -1613,7 +1624,8 @@ export class GameSimulation {
         const camTargetFwd = vNorm(vLerp(p.driftVec, p.fwd, 0.45));
         const camLerp = 1.0 - Math.exp(-7.5 * dt);
         this.camFwd = vNorm(vLerp(this.camFwd, camTargetFwd, camLerp));
-        this.camUp = vNorm(vLerp(this.camUp, p.trickBaseUp, camLerp));
+        const cobraCamUp = vDot(p.up, p.trickBaseUp) < 0.15 ? p.up : p.trickBaseUp;
+        this.camUp = vNorm(vLerp(this.camUp, cobraCamUp, camLerp));
       } else if (p.trick === 'turn180') {
         const u = Math.min(1.0, p.trickTimer / p.trickDuration);
         if (u < 0.65) {
@@ -1674,7 +1686,8 @@ export class GameSimulation {
         }
 
         if (!inp.rollL && !inp.rollR) {
-          const loopingOrVertical = Math.abs(p.fwd[1]) > 0.78 || Math.abs(localY) > 0.32 || p.up[1] < 0.25;
+          const cuRef = p.chaseUp ? vNorm(p.chaseUp) : [0.0, 1.0, 0.0];
+          const loopingOrVertical = Math.abs(p.fwd[1]) > 0.72 || Math.abs(localY) > 0.25 || cuRef[1] < 0.35 || p.up[1] < 0.35;
           if (!loopingOrVertical) {
             const horizRight = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
             const horizUp = vCross(p.fwd, horizRight);
@@ -1686,10 +1699,10 @@ export class GameSimulation {
             );
             const rollBlend = 1.0 - Math.exp(-5.5 * dt);
             p.up = vNorm(vLerp(p.up, desiredUp, rollBlend));
-          } else if (p.chaseUp) {
-            const projUp = vSub(p.chaseUp, vMul(p.fwd, vDot(p.chaseUp, p.fwd)));
-            if (vLen(projUp) > 0.15) {
-              p.up = vNorm(vLerp(p.up, vNorm(projUp), 1.0 - Math.exp(-3.0 * dt)));
+          } else {
+            const projUp = vSub(cuRef, vMul(p.fwd, vDot(cuRef, p.fwd)));
+            if (vLen(projUp) > 0.12) {
+              p.up = vNorm(vLerp(p.up, vNorm(projUp), 1.0 - Math.exp(-6.5 * dt)));
             }
           }
         }
@@ -1749,10 +1762,13 @@ export class GameSimulation {
       }
 
       if (p.controlStyle === 'chase') {
-        const camGoal = p.chaseDir ? vNorm(vLerp(p.fwd, p.chaseDir, 0.72)) : p.fwd;
-        const camLerp = 1.0 - Math.exp(-10.0 * dt);
+        const camGoal = p.chaseDir ? vNorm(vLerp(p.fwd, p.chaseDir, 0.55)) : p.fwd;
+        const camUpRef = p.chaseUp ? vNorm(p.chaseUp) : p.up;
+        const camUpProj = vSub(camUpRef, vMul(camGoal, vDot(camUpRef, camGoal)));
+        const camUpGoal = vLen(camUpProj) > 0.12 ? vNorm(camUpProj) : p.up;
+        const camLerp = 1.0 - Math.exp(-11.0 * dt);
         this.camFwd = vNorm(vLerp(this.camFwd, camGoal, camLerp));
-        this.camUp = vNorm(vLerp(this.camUp, [0.0, 1.0, 0.0], 1.0 - Math.exp(-8.0 * dt)));
+        this.camUp = vNorm(vLerp(this.camUp, camUpGoal, camLerp));
       } else {
         const camLerp = 1.0 - Math.exp(-9.0 * dt);
         this.camFwd = vNorm(vLerp(this.camFwd, p.fwd, camLerp));
