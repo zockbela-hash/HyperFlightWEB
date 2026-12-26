@@ -16,8 +16,8 @@ export const PLAYER = {
   SPEED_STALL_MIN: 4.0, // Cobra drift minimum (40 km/h)
   SPEED_SINK_THRESH: 24.0,
   SPEED_STALL_WARN: 18.0,
-  MAX_HP: 6,
-  INVULN_TIME: 1.4,
+  MAX_HP: 100,
+  INVULN_TIME: 1.0,
   MAX_MISSILES: 2,
   MISSILE_RECHARGE_TIME: 10.0,
   MISSILE_CD: 0.35,
@@ -27,8 +27,8 @@ export const PLAYER = {
   LOCK_MIN_DIST: 8.0,
   LOCK_MAX_DIST: 240.0,
   LOCK_MIN_DOT: 0.82,   // ~35° cone around reticle
-  LOCK_TIME: 0.20,
-  MIN_ALT: 2.2,         // soft ocean floor (no crash damage)
+  LOCK_TIME: 0.85,
+  MIN_ALT: 2.2,         // soft ocean floor (smooth hover, no crash damage)
   MAX_ALT: 500.0,
   DOUBLE_TAP_WINDOW: 0.28,
   RETICLE_SPEED: 3.2,
@@ -68,7 +68,7 @@ export const ENEMIES = {
 export const BOSSES = {
   FIRST_WAVE: 2,
   MISSILE_DAMAGE: 10,
-  HEAL_ON_KILL: 2,
+  HEAL_ON_KILL: 35,
   ZEPPELIN: {
     alt: 48.0,
     speed: 11.0,

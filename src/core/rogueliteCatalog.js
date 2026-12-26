@@ -99,8 +99,8 @@ export const BASE_STAT_DEFS = [
     label: 'Basis-Hülle',
     unit: 'HP',
     base: PLAYER.MAX_HP,
-    step: 1,
-    max: 30,
+    step: 20,
+    max: 500,
     format: (v) => `${Math.round(v)} HP`,
   },
   {
@@ -275,8 +275,8 @@ export const PARTS_CATALOG = {
     design: 'Schildgenerator oben + blau-rotes Rumpf-Schimmern',
     icon: './icons/energy_shield.png',
     stats: [
-      { key: 'shieldMaxHp',   label: 'Energieschild-Stärke',      color: 'red',  base: 4,    step: 2,    max: 30,  format: (v) => `${Math.round(v)} Ex-HP` },
-      { key: 'shieldRegen',   label: 'Schild-Regenerationsrate',  color: 'blue', base: 0.35, step: 0.18, max: 3.5, format: (v) => `${v.toFixed(2)}/s` },
+      { key: 'shieldMaxHp',   label: 'Energieschild-Stärke',      color: 'red',  base: 65, step: 35, max: 500, format: (v) => `${Math.round(v)} Ex-HP` },
+      { key: 'shieldRegen',   label: 'Schild-Regenerationsrate',  color: 'blue', base: 6,  step: 3,  max: 60,  format: (v) => `${v.toFixed(1)}/s` },
     ],
   },
   gunship: {
@@ -498,7 +498,7 @@ export const PARTS_CATALOG = {
     design: 'Kleiner Flügelspitzen-Tank mit grün leuchtendem Sichtfenster',
     icon: './icons/converter_tank.png',
     stats: [
-      { key: 'hpRegenPerSec', label: 'HP pro Sekunde', color: 'blue', base: 0.16, step: 0.08, max: 2.5, format: (v) => `+${v.toFixed(2)} HP/s` },
+      { key: 'hpRegenPerSec', label: 'HP pro Sekunde', color: 'blue', base: 2.8, step: 1.4, max: 45, format: (v) => `+${v.toFixed(1)} HP/s` },
     ],
   },
   collector_tank: {
@@ -510,7 +510,7 @@ export const PARTS_CATALOG = {
     design: 'Flügelspitzen-Tank mit großem Fangtrichter vorne',
     icon: './icons/collector_tank.png',
     stats: [
-      { key: 'hpPerKill', label: 'HP pro Tötung', color: 'blue', base: 0.45, step: 0.25, max: 4.5, format: (v) => `+${v.toFixed(2)} HP` },
+      { key: 'hpPerKill', label: 'HP pro Tötung', color: 'blue', base: 8, step: 4, max: 75, format: (v) => `+${Math.round(v)} HP` },
     ],
   },
   big_tank: {
@@ -522,7 +522,7 @@ export const PARTS_CATALOG = {
     design: 'Großer Flügelspitzen-Langstreckentank',
     icon: './icons/big_tank.png',
     stats: [
-      { key: 'extraMaxHp', label: 'Extra Max-HP', color: 'blue', base: 8, step: 4, max: 60, format: (v) => `+${Math.round(v)} HP` },
+      { key: 'extraMaxHp', label: 'Extra Max-HP', color: 'blue', base: 140, step: 70, max: 1000, format: (v) => `+${Math.round(v)} HP` },
     ],
   },
 };
@@ -653,7 +653,7 @@ export function computeEffectiveStats(loadout = {}, partUpgrades = {}, baseUpgra
   const hasCollectorTank = loadout.fuelTank === 'collector_tank';
   const hasBigTank = loadout.fuelTank === 'big_tank';
 
-  const extraMaxHp = hasBigTank ? pStat('fuelTank', 'big_tank', 'extraMaxHp', 8) : 0;
+  const extraMaxHp = hasBigTank ? pStat('fuelTank', 'big_tank', 'extraMaxHp', 140) : 0;
   const cruiseSpeedSim = bs.cruiseSpeed / 10.0; // 480 km/h -> 48.0 sim units
   const boostSpeedSim = hasPlasmaBooster
     ? Math.max(cruiseSpeedSim + 18, pStat('booster', 'plasma_booster', 'boostMaxSpeed', 950) / 10.0)
@@ -710,8 +710,8 @@ export function computeEffectiveStats(loadout = {}, partUpgrades = {}, baseUpgra
     bombCount: hasBomberBody ? Math.round(pStat('body', 'bomber_body', 'bombCount', 4)) : 0,
     bombCd: hasBomberBody ? pStat('body', 'bomber_body', 'bombCd', 7.5) : 99,
     hasEnergyShield,
-    shieldMaxHp: hasEnergyShield ? pStat('body', 'energy_shield', 'shieldMaxHp', 4) : 0,
-    shieldRegen: hasEnergyShield ? pStat('body', 'energy_shield', 'shieldRegen', 0.35) : 0,
+    shieldMaxHp: hasEnergyShield ? pStat('body', 'energy_shield', 'shieldMaxHp', 65) : 0,
+    shieldRegen: hasEnergyShield ? pStat('body', 'energy_shield', 'shieldRegen', 6) : 0,
     hasGunship,
     gunshipDmg: hasGunship ? pStat('body', 'gunship', 'gunshipDmg', 2.2) : 0,
     gunshipCd: hasGunship ? pStat('body', 'gunship', 'gunshipCd', 1.35) : 99,
@@ -757,9 +757,9 @@ export function computeEffectiveStats(loadout = {}, partUpgrades = {}, baseUpgra
 
     // Fuel Tank
     hasConverterTank,
-    hpRegenPerSec: hasConverterTank ? pStat('fuelTank', 'converter_tank', 'hpRegenPerSec', 0.16) : 0,
+    hpRegenPerSec: hasConverterTank ? pStat('fuelTank', 'converter_tank', 'hpRegenPerSec', 2.8) : 0,
     hasCollectorTank,
-    hpPerKill: hasCollectorTank ? pStat('fuelTank', 'collector_tank', 'hpPerKill', 0.45) : 0,
+    hpPerKill: hasCollectorTank ? pStat('fuelTank', 'collector_tank', 'hpPerKill', 8) : 0,
     hasBigTank,
     noNormalHeal: hasBigTank,
   };

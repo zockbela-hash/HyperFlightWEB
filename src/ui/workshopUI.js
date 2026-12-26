@@ -160,7 +160,7 @@ export class WorkshopUI {
       if (!part) {
         statsWrap.innerHTML = '<div class="ws-no-stats">Kein Roguelite-Modul verbaut</div>';
       } else if (!part.stats || part.stats.length === 0) {
-        statsWrap.innerHTML = '<div class="ws-no-stats">Spezial-Effekt (keine Stat-Upgrades)</div>';
+        statsWrap.innerHTML = '<div class="ws-no-stats">Feste Werte (nicht aufwertbar)</div>';
       } else {
         for (const def of part.stats) {
           const lvl = rs.partUpgrades[slot]?.[def.color] || 0;

@@ -47,6 +47,18 @@ function randRange(min, max) {
   return min + Math.random() * (max - min);
 }
 
+/** Swept 5-sample terrain check so fast projectiles/missiles cannot tunnel through mountains. */
+function hitsTerrainSwept(a, b, pad = 0.35) {
+  for (const f of [0.2, 0.4, 0.6, 0.8, 1.0]) {
+    const sx = a[0] + (b[0] - a[0]) * f;
+    const sy = a[1] + (b[1] - a[1]) * f;
+    const sz = a[2] + (b[2] - a[2]) * f;
+    const gY = getIslandGroundHeight(sx, sz);
+    if (gY !== null && sy <= gY + pad) return [sx, gY + pad, sz];
+  }
+  return null;
+}
+
 export class GameSimulation {
   constructor({ highScore = 0 } = {}) {
     this.highScore = highScore;
@@ -166,7 +178,7 @@ export class GameSimulation {
       p.hp = Math.min(p.maxHp, p.hp + (st.maxHp - prevMaxHp));
     }
     if (onLevelUp && st.hasBigTank) {
-      const heal = Math.max(3, Math.round(p.maxHp * 0.35));
+      const heal = Math.max(25, Math.round(p.maxHp * 0.35));
       p.hp = Math.min(p.maxHp, p.hp + heal);
       this.showMsg(`BIG-TANK LEVEL-HEILUNG (+${heal} HP)!`, 1.4);
     }
@@ -601,10 +613,12 @@ export class GameSimulation {
     const roll = Math.random();
 
     if ((surf === 'forest' || surf === 'peak' || surf === 'beach') && roll < 0.65) {
+      const gY = getIslandGroundHeight(ex, ez);
+      const sy = gY !== null ? gY + 0.15 : 1.2;
       if (Math.random() < 0.62) {
-        this.enemies.push(createEnemy('sam', [ex, 1.2, ez]));
+        this.enemies.push(createEnemy('sam', [ex, sy, ez]));
       } else {
-        this.enemies.push(createEnemy('bunker', [ex, 1.2, ez]));
+        this.enemies.push(createEnemy('bunker', [ex, sy, ez]));
       }
       return;
     }
@@ -622,7 +636,9 @@ export class GameSimulation {
           const dp = Math.hypot(tx - p.pos[0], tz - p.pos[2]);
           const ts = getSurfaceType(tx, tz);
           if (dp > 80.0 && dp < 190.0 && (ts === 'forest' || ts === 'peak' || ts === 'beach')) {
-            this.enemies.push(createEnemy('sam', [tx, 1.2, tz]));
+            const gY = getIslandGroundHeight(tx, tz);
+            const sy = gY !== null ? gY + 0.15 : 1.2;
+            this.enemies.push(createEnemy('sam', [tx, sy, tz]));
             return;
           }
         }
@@ -767,11 +783,11 @@ export class GameSimulation {
     p.controlStyle = inp.flightControlStyle === 'chase' ? 'chase' : 'classic';
 
     if (p.controlStyle === 'chase' && prevStyle !== 'chase') {
-      // Seed persistent 3D target circle smoothly ahead of current nose when switching into chase mode
-      p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
-      p.chasePitch = Math.asin(clamp(p.fwd[1], -0.92, 0.92));
-      const cp = Math.cos(p.chasePitch);
-      p.chaseDir = [Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp];
+      // Seed full 3D persistent target basis (no Euler pitch clamp!) ahead of current nose
+      p.chaseDir = vNorm([...p.fwd]);
+      p.chaseUp = vNorm([...p.up]);
+      p.chaseYaw = Math.atan2(p.chaseDir[0], p.chaseDir[2]);
+      p.chasePitch = Math.asin(clamp(p.chaseDir[1], -1, 1));
     }
 
     if (p.trick === null) {
@@ -790,12 +806,11 @@ export class GameSimulation {
               vAdd(vMul(this.camRight, dxScr / this.fovX), vMul(this.camUp, dyScr / this.fovY)),
             ),
           );
+          p.chaseUp = vNorm([...this.camUp]);
           p.chaseYaw = Math.atan2(p.chaseDir[0], p.chaseDir[2]);
-          p.chasePitch = Math.asin(clamp(p.chaseDir[1], -0.92, 0.92));
+          p.chasePitch = Math.asin(clamp(p.chaseDir[1], -1, 1));
         } else {
-          // Controller / Touch / Keyboard: TRUE TANK-TURRET / WAR THUNDER AIM!
-          // Joystick/keys rotate persistent 3D (chaseYaw, chasePitch).
-          // Releasing the stick leaves the red circle LOCKED at that exact 3D direction in the sky!
+          // Controller / Touch / Keyboard: FULL 3D gimbal-free target basis (allows ±90° & 360° loops!)
           const inX = inp.useDirectAim
             ? (Math.abs(inp.aimX) > 0.04 ? clamp(inp.aimX, -1.0, 1.0) : 0.0)
             : ((inp.right ? 1.0 : 0.0) - (inp.left ? 1.0 : 0.0));
@@ -804,16 +819,36 @@ export class GameSimulation {
             : ((inp.up ? 1.0 : 0.0) - (inp.down ? 1.0 : 0.0));
           const inY = (!inp.useDirectAim && inp.kbInvertY) ? -rawY : rawY;
 
-          const yawSpd = 2.05 * (inp.reticleSpeedScale || 1.0);
-          const pitchSpd = 1.65 * (inp.reticleSpeedScale || 1.0);
-          p.chaseYaw = (p.chaseYaw || 0) + inX * yawSpd * dt;
-          p.chasePitch = clamp((p.chasePitch || 0) + inY * pitchSpd * dt, -1.18, 1.18);
-          const cp = Math.cos(p.chasePitch);
-          p.chaseDir = vNorm([
-            Math.sin(p.chaseYaw) * cp,
-            Math.sin(p.chasePitch),
-            Math.cos(p.chaseYaw) * cp,
-          ]);
+          let cd = p.chaseDir ? vNorm(p.chaseDir) : vNorm([...p.fwd]);
+          let cu = p.chaseUp ? vNorm(p.chaseUp) : vNorm([...p.up]);
+          let cr = vCross(cu, cd);
+          if (vLen(cr) < 1e-4) cr = vNorm([...p.right]);
+          else cr = vNorm(cr);
+          cu = vNorm(vCross(cd, cr));
+
+          const yawSpd = 2.15 * (inp.reticleSpeedScale || 1.0);
+          const pitchSpd = 2.15 * (inp.reticleSpeedScale || 1.0);
+          if (Math.abs(inY) > 1e-4) {
+            const pAng = -inY * pitchSpd * dt;
+            cd = vNorm(rotateAxis(cd, cr, pAng));
+            cu = vNorm(rotateAxis(cu, cr, pAng));
+          }
+          if (Math.abs(inX) > 1e-4) {
+            const yAng = inX * yawSpd * dt;
+            cd = vNorm(rotateAxis(cd, cu, yAng));
+            cr = vNorm(rotateAxis(cr, cu, yAng));
+          }
+          // Re-orthonormalize & softly keep horizon level only during gentle horizontal cruising
+          cu = vNorm(vCross(cd, cr));
+          if (Math.abs(inY) < 0.08 && Math.abs(cd[1]) < 0.65 && cu[1] > 0.25) {
+            const hr = vNorm(vCross([0, 1, 0], cd));
+            const hu = vCross(cd, hr);
+            cu = vNorm(vLerp(cu, hu, 1.0 - Math.exp(-2.2 * dt)));
+          }
+          p.chaseDir = cd;
+          p.chaseUp = cu;
+          p.chaseYaw = Math.atan2(cd[0], cd[2]);
+          p.chasePitch = Math.asin(clamp(cd[1], -1, 1));
         }
         p.retX = p.chaseX;
         p.retY = p.chaseY;
@@ -883,11 +918,16 @@ export class GameSimulation {
     p.braking = Boolean(inp.brake && !inp.boost);
     p.firing = Boolean(inp.shoot);
 
-    // Warp-Booster & Time-Booster trigger on Boost key press!
+    // Warp-Booster (0.5s charge-up with opening wormhole!) & Time-Booster trigger on Boost key press!
     if (boostJust && st.hasWarpBooster) {
-      if (p.warpCd <= 0) {
-        this.triggerWarpBooster();
-      } else {
+      if ((p.warpChargeTimer || 0) <= 0 && p.warpCd <= 0) {
+        p.warpChargeMax = 0.5;
+        p.warpChargeTimer = 0.5;
+        const chargeWh = createWormhole(vAdd(p.pos, vMul(p.fwd, 8.5)), p.fwd, 0.52, true);
+        p.warpChargeId = chargeWh.id;
+        this.wormholes.push(chargeWh);
+        this.showMsg('WARP-WURMLOCH ÖFFNET…', 0.55);
+      } else if (p.warpCd > 0) {
         this.showMsg(`WARP LÄDT (${p.warpCd.toFixed(1)}s)`, 0.7);
       }
     } else if (boostJust && st.hasTimeBooster) {
@@ -899,6 +939,30 @@ export class GameSimulation {
         this.events.emit('time_freeze', { active: true, duration: st.timeDuration });
       } else {
         this.showMsg(`ZEIT-BOOST LÄDT (${p.timeFreezeCd.toFixed(1)}s)`, 0.7);
+      }
+    }
+
+    // Advance active Warp-Booster 0.5s charge-up & vortex particles
+    if ((p.warpChargeTimer || 0) > 0) {
+      p.warpChargeTimer = Math.max(0, p.warpChargeTimer - dt);
+      const portalPos = vAdd(p.pos, vMul(p.fwd, 8.5));
+      const wh = this.wormholes.find((w) => w.id === p.warpChargeId);
+      if (wh) {
+        wh.pos = portalPos;
+        wh.fwd = [...p.fwd];
+        wh.timer = Math.max(0.02, p.warpChargeTimer);
+      }
+      for (let i = 0; i < 3; i++) {
+        const ang = randRange(0, Math.PI * 2);
+        const rad = randRange(4.0, 9.5);
+        const sp = vAdd(
+          portalPos,
+          vAdd(vMul(p.right, Math.cos(ang) * rad), vMul(p.up, Math.sin(ang) * rad)),
+        );
+        this.addParticle(sp, vMul(vSub(portalPos, sp), 3.6), 'fire', 0.25);
+      }
+      if (p.warpChargeTimer <= 0) {
+        this.triggerWarpBooster();
       }
     }
 
@@ -976,7 +1040,16 @@ export class GameSimulation {
     const p = this.plane;
     const st = this.roguelite.stats;
     const startPos = [...p.pos];
-    this.wormholes.push(createWormhole(vAdd(startPos, vMul(p.fwd, 4.5)), p.fwd, 1.05));
+    p.warpChargeId = null;
+    p.warpChargeTimer = 0;
+    this.wormholes.push(createWormhole(vAdd(startPos, vMul(p.fwd, 5.0)), p.fwd, 1.15, false));
+
+    // Dramatic burst at entry portal
+    for (let i = 0; i < 20; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spd = randRange(12, 34);
+      this.addParticle(startPos, [Math.cos(ang) * spd, randRange(-12, 16), Math.sin(ang) * spd], i % 2 === 0 ? 'fire' : 'debris', 0.45);
+    }
 
     // Step forward safely, keeping clear of island peaks & sea floor
     const dest = vAdd(p.pos, vMul(p.fwd, st.warpDist));
@@ -987,10 +1060,16 @@ export class GameSimulation {
 
     p.pos = dest;
     this.camPos = vSub(dest, vMul(this.camFwd, CAMERA.BASE_DIST));
-    p.dodgeInvuln = Math.max(p.dodgeInvuln, 0.75);
+    p.dodgeInvuln = Math.max(p.dodgeInvuln, 0.85);
     p.warpCd = st.warpCd;
     p.boosterActiveFlash = 0.85;
-    this.wormholes.push(createWormhole(dest, p.fwd, 1.05));
+    this.hitShake = Math.max(this.hitShake, 0.55);
+    this.wormholes.push(createWormhole(dest, p.fwd, 1.25, false));
+    for (let i = 0; i < 22; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spd = randRange(14, 38);
+      this.addParticle(dest, [Math.cos(ang) * spd, randRange(-14, 18), Math.sin(ang) * spd], i % 2 === 0 ? 'fire' : 'smoke', 0.55);
+    }
     this.showMsg(`WARP-SPRUNG (${Math.round(st.warpDist)}m)!`, 1.0);
     this.events.emit('warp_jump', { pos: dest });
   }
@@ -1555,8 +1634,9 @@ export class GameSimulation {
         p.pos = vAdd(p.pos, vMul(p.fwd, p.speed * 0.72 * dt));
         const tf = vNorm(p.fwd);
         p.chaseDir = [...tf];
+        p.chaseUp = [...p.up];
         p.chaseYaw = Math.atan2(tf[0], tf[2]);
-        p.chasePitch = Math.asin(clamp(tf[1], -0.92, 0.92));
+        p.chasePitch = Math.asin(clamp(tf[1], -1, 1));
         p.chaseX = 0.0;
         p.chaseY = 0.0;
         p.retX = 0.0;
@@ -1574,11 +1654,13 @@ export class GameSimulation {
         const desiredDir = p.chaseDir ? vNorm(p.chaseDir) : [...p.fwd];
         const localX = vDot(desiredDir, p.right);
         const localY = vDot(desiredDir, p.up);
+        const backDot = vDot(desiredDir, p.fwd);
         p.turnInputX = clamp(localX * 2.0, -1, 1);
         p.turnInputY = clamp(localY * 2.0, -1, 1);
 
-        const pitchRate = clamp(localY * 5.8 * tr, -3.5 * tr, 3.5 * tr);
-        const yawRate = clamp(localX * 4.4 * tr, -2.7 * tr, 2.7 * tr);
+        const loopBoost = backDot < 0 ? (localY >= 0 ? 1 : -1) : 0;
+        const pitchRate = clamp((localY * 6.2 + loopBoost * 2.8) * tr, -3.9 * tr, 3.9 * tr);
+        const yawRate = clamp(localX * 4.6 * tr, -2.9 * tr, 2.9 * tr);
 
         if (Math.abs(pitchRate) > 1e-4) {
           const ang = -pitchRate * dt;
@@ -1591,17 +1673,25 @@ export class GameSimulation {
           p.right = rotateAxis(p.right, p.up, ang);
         }
 
-        if (!inp.rollL && !inp.rollR && Math.abs(p.fwd[1]) < 0.88) {
-          const horizRight = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
-          const horizUp = vCross(p.fwd, horizRight);
-          const turnErrX = vDot(desiredDir, horizRight);
-          const bankAngle = clamp(turnErrX * 2.2, -1.15, 1.15);
-          const desiredUp = vAdd(
-            vMul(horizUp, Math.cos(bankAngle)),
-            vMul(horizRight, Math.sin(bankAngle)),
-          );
-          const rollBlend = 1.0 - Math.exp(-6.0 * dt);
-          p.up = vNorm(vLerp(p.up, desiredUp, rollBlend));
+        if (!inp.rollL && !inp.rollR) {
+          const loopingOrVertical = Math.abs(p.fwd[1]) > 0.78 || Math.abs(localY) > 0.32 || p.up[1] < 0.25;
+          if (!loopingOrVertical) {
+            const horizRight = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
+            const horizUp = vCross(p.fwd, horizRight);
+            const turnErrX = vDot(desiredDir, horizRight);
+            const bankAngle = clamp(turnErrX * 2.2, -1.15, 1.15);
+            const desiredUp = vAdd(
+              vMul(horizUp, Math.cos(bankAngle)),
+              vMul(horizRight, Math.sin(bankAngle)),
+            );
+            const rollBlend = 1.0 - Math.exp(-5.5 * dt);
+            p.up = vNorm(vLerp(p.up, desiredUp, rollBlend));
+          } else if (p.chaseUp) {
+            const projUp = vSub(p.chaseUp, vMul(p.fwd, vDot(p.chaseUp, p.fwd)));
+            if (vLen(projUp) > 0.15) {
+              p.up = vNorm(vLerp(p.up, vNorm(projUp), 1.0 - Math.exp(-3.0 * dt)));
+            }
+          }
         }
       } else {
         const aimDir = this.getAimDir();
@@ -1705,36 +1795,40 @@ export class GameSimulation {
         p.fwd = vNorm([p.fwd[0], Math.max(0.35, Math.abs(p.fwd[1])), p.fwd[2]]);
         orthonormalize(p);
         if (p.controlStyle === 'chase') {
-          p.chasePitch = Math.max(0.35, Math.asin(clamp(p.fwd[1], -0.92, 0.92)));
+          p.chaseDir = vNorm([...p.fwd]);
+          p.chaseUp = vNorm([...p.up]);
+          p.chasePitch = Math.asin(clamp(p.fwd[1], -1, 1));
           p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
-          const cp = Math.cos(p.chasePitch);
-          p.chaseDir = vNorm([Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp]);
         }
       }
       return;
     }
 
-    // Water contact: NO crash damage, splashes + soft recovery; Starship-thruster removes MAX_ALT!
-    if (p.pos[1] < PLAYER.MIN_ALT) {
+    // Water surface contact: SMOOTH HOVER / SKIM (no jarring bounce!) + continuous light spray
+    if (p.pos[1] <= PLAYER.MIN_ALT + 0.05) {
       const surf = getSurfaceType(p.pos[0], p.pos[2]);
       if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
-        if (p.sinkVel > 6.0 || p.fwd[1] < -0.35) {
-          this.spawnWaterSplash(p.pos, p.sinkVel > 12.0, false);
+        if (p.sinkVel > 8.0 || p.fwd[1] < -0.45) {
+          this.spawnWaterSplash(p.pos, true, false);
+        } else if (Math.random() < 0.55) {
+          const sprayP = [p.pos[0] + randRange(-1.4, 1.4), 0.35, p.pos[2] + randRange(-1.4, 1.4)];
+          this.addParticle(sprayP, [randRange(-3, 3), randRange(2.5, 6.5), randRange(-3, 3)], 'splash', 0.42);
         }
       }
       p.sinkVel = 0.0;
-      if (p.trick !== 'cobra') {
-        p.fwd = vNorm([p.fwd[0], Math.max(0.18, Math.abs(p.fwd[1])), p.fwd[2]]);
+      p.pos[1] = PLAYER.MIN_ALT;
+      if (p.trick !== 'cobra' && p.fwd[1] < 0.0) {
+        const hoverBlend = 1.0 - Math.exp(-10.0 * dt);
+        p.fwd = vNorm([p.fwd[0], p.fwd[1] * (1.0 - hoverBlend), p.fwd[2]]);
         p.right = vNorm(vCross([0.0, 1.0, 0.0], p.fwd));
         p.up = vCross(p.fwd, p.right);
-        if (p.controlStyle === 'chase') {
-          p.chasePitch = Math.max(0.18, p.chasePitch || 0);
-          const cp = Math.cos(p.chasePitch);
-          p.chaseDir = vNorm([Math.sin(p.chaseYaw || 0) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw || 0) * cp]);
-          if (p.chaseY < 0) p.chaseY = 0;
-        }
       }
-      p.pos[1] = PLAYER.MIN_ALT;
+      if (p.controlStyle === 'chase' && p.chaseDir && p.chaseDir[1] < 0.0) {
+        const cb = 1.0 - Math.exp(-10.0 * dt);
+        p.chaseDir = vNorm([p.chaseDir[0], p.chaseDir[1] * (1.0 - cb), p.chaseDir[2]]);
+        p.chasePitch = Math.asin(clamp(p.chaseDir[1], -1, 1));
+        if (p.chaseY < 0) p.chaseY = 0;
+      }
     } else if (Number.isFinite(st.maxAlt) && p.pos[1] > st.maxAlt) {
       p.pos[1] = st.maxAlt;
     }
@@ -1871,7 +1965,7 @@ export class GameSimulation {
               vMul(b.fwd, Math.cos(t.yaw) * cp),
             ));
             const muzzlePos = vAdd(basePos, vMul(tDir, barrelLen));
-            this.projectiles.push(createProjectile('enemy', muzzlePos, vMul(tDir, shotSpd), b.kind === 'zeppelin' ? 3.8 : 4.1, style));
+            this.projectiles.push(createProjectile('enemy', muzzlePos, vMul(tDir, shotSpd), b.kind === 'zeppelin' ? 3.8 : 4.1, style, b.kind === 'zeppelin' ? 20 : 24));
             this.addParticle(muzzlePos, vMul(tDir, 8.0), 'smoke', 0.45);
             this.events.emit('boss_cannon', { kind: b.kind, pos: muzzlePos });
           }
@@ -1902,9 +1996,9 @@ export class GameSimulation {
             this.spawnExplosionFx(p.pos, 2.2);
             this.showMsg(`RAMMANGRIFF! -${Math.round(st.ramDamage)} HP`, 1.2);
             if (b.hp <= 0) this.destroyBoss();
-            if (Math.random() > st.ramSelfReduce) this.damagePlayer('RAMM-RÜCKSTOSS!');
+            if (Math.random() > st.ramSelfReduce) this.damagePlayer('RAMM-RÜCKSTOSS!', false, 22);
           } else {
-            this.damagePlayer('ZEPPELIN-KOLLISION!');
+            this.damagePlayer('ZEPPELIN-KOLLISION!', false, 28);
           }
           const push = vNorm(vSub(p.pos, b.pos));
           p.pos = vAdd(p.pos, vMul(push, 10.0));
@@ -1939,9 +2033,9 @@ export class GameSimulation {
             this.spawnExplosionFx(p.pos, 2.2);
             this.showMsg(`RAMMANGRIFF! -${Math.round(st.ramDamage)} HP`, 1.2);
             if (b.hp <= 0) this.destroyBoss();
-            if (Math.random() > st.ramSelfReduce) this.damagePlayer('RAMM-RÜCKSTOSS!');
+            if (Math.random() > st.ramSelfReduce) this.damagePlayer('RAMM-RÜCKSTOSS!', false, 22);
           } else {
-            this.damagePlayer('SCHIFFS-KOLLISION!');
+            this.damagePlayer('SCHIFFS-KOLLISION!', false, 28);
           }
           p.pos[1] = 18.0;
         }
@@ -2046,7 +2140,7 @@ export class GameSimulation {
               const away = vNorm(vSub(e.pos, p.pos));
               const sideSign = Math.random() < 0.5 ? -1.0 : 1.0;
               const sideVec = vNorm(vCross([0.0, 1.0, 0.0], away));
-              const climb = randRange(0.28, 0.72) * (Math.random() < 0.25 && e.pos[1] > 28 ? -0.5 : 1.0);
+              const climb = randRange(0.32, 0.72) * (Math.random() < 0.25 && e.pos[1] > 32 ? -0.35 : 1.0);
               e.evadeDir = vNorm(vAdd(vAdd(vMul(sideVec, sideSign * randRange(0.8, 1.35)), [0, climb, 0]), vMul(away, 0.35)));
             }
           } else if (e.aiState === 'evade') {
@@ -2074,11 +2168,20 @@ export class GameSimulation {
               targetDir = vNorm(vAdd(vMul(vNorm(toPlayer), -0.5), [e.evadeDir[0] * 0.8, 0.25, e.evadeDir[2] * 0.8]));
               turnRate *= 1.15;
             }
+            // Proactive sea-avoidance pull-up so enemy jets never dive toward the ocean!
+            if (e.pos[1] < 24.0) {
+              const urgency = clamp((24.0 - e.pos[1]) / 12.0, 0, 1);
+              targetDir = vNorm([targetDir[0], Math.max(targetDir[1], 0.22 + urgency * 0.65), targetDir[2]]);
+              turnRate = Math.max(turnRate, 2.6 + urgency * 1.8);
+            }
             e.fwd = vNorm(vLerp(e.fwd, targetDir, Math.min(1.0, turnRate * dt)));
           }
         } else {
           // Player is stealthed beyond detection radius: patrol gently instead of homing in!
           e.fwd = vNorm(rotateAxis(e.fwd, [0.0, 1.0, 0.0], 0.25 * dt));
+          if (e.pos[1] < 24.0) {
+            e.fwd = vNorm([e.fwd[0], Math.max(e.fwd[1], 0.28), e.fwd[2]]);
+          }
         }
         const turnLat = vDot(vSub(e.fwd, oldFwd), e.right);
         const horizR = vNorm(vCross([0.0, 1.0, 0.0], e.fwd));
@@ -2089,7 +2192,10 @@ export class GameSimulation {
         orthonormalize(e);
 
         e.pos = vAdd(e.pos, vMul(e.fwd, e.speed * (e.aiState === 'evade' ? 1.14 : 1.0) * dt));
-        if (e.pos[1] < 9.0) e.pos[1] = 9.0;
+        if (e.pos[1] < 11.5) {
+          e.pos[1] = 11.5;
+          if (e.fwd[1] < 0) e.fwd = vNorm([e.fwd[0], 0.12, e.fwd[2]]);
+        }
 
         e.contrailTimer -= dt;
         if (e.contrailTimer <= 0 && dist < 190.0) {
@@ -2152,7 +2258,7 @@ export class GameSimulation {
             vMul(e.fwd, Math.cos(t.yaw) * cp),
           ));
           const muzzlePos = vAdd(basePos, vMul(tDir, 3.3));
-          this.projectiles.push(createProjectile('enemy', muzzlePos, vMul(tDir, shotSpd), 3.4, 'enemy_ship'));
+          this.projectiles.push(createProjectile('enemy', muzzlePos, vMul(tDir, shotSpd), 3.4, 'enemy_ship', 18));
           this.addParticle(muzzlePos, vMul(tDir, 6.0), 'gunsmoke', 0.32);
         }
       }
@@ -2180,7 +2286,7 @@ export class GameSimulation {
         const firePos = [e.pos[0], e.pos[1] + 2.2, e.pos[2]];
         const leadPos = vAdd(p.pos, vMul(p.fwd, p.speed * (dist / shotSpd) * 0.6));
         const shotDir = vNorm(vSub(leadPos, firePos));
-        this.projectiles.push(createProjectile('enemy', firePos, vMul(shotDir, shotSpd), 3.4, 'enemy_ship'));
+        this.projectiles.push(createProjectile('enemy', firePos, vMul(shotDir, shotSpd), 3.4, 'enemy_ship', 16));
       } else if ((e.kind === 'fighter' || e.kind === 'ace') && stealthVisible && e.shootTimer <= 0 && e.aiState === 'approach' && dist > 18.0 && dist < 155.0) {
         const shotSpd = 80.0;
         const firePos = vAdd(e.pos, vMul(e.fwd, 2.8));
@@ -2188,7 +2294,7 @@ export class GameSimulation {
         const aimDir = vNorm(vSub(leadPos, firePos));
         if (vDot(e.fwd, aimDir) >= 0.93) {
           e.shootTimer = Math.max(1.1, 2.8 - this.wave * 0.1) + randRange(0.0, 1.0);
-          this.projectiles.push(createProjectile('enemy', firePos, vMul(aimDir, shotSpd), 3.4, 'enemy_plane'));
+          this.projectiles.push(createProjectile('enemy', firePos, vMul(aimDir, shotSpd), 3.4, 'enemy_plane', 14));
         }
       }
 
@@ -2207,7 +2313,7 @@ export class GameSimulation {
             this.showMsg(`RAMMANGRIFF! -${Math.round(st.ramDamage)} HP`, 1.0);
           }
           if (Math.random() > st.ramSelfReduce) {
-            this.damagePlayer('RAMM-RÜCKSTOSS!');
+            this.damagePlayer('RAMM-RÜCKSTOSS!', false, 22);
           } else {
             p.invuln = Math.max(p.invuln, 0.45);
           }
@@ -2215,7 +2321,7 @@ export class GameSimulation {
           e.alive = false;
           if (e.kind === 'boat') this.spawnShipDestructionFx(e);
           else this.spawnExplosionFx(e.pos, 1.6);
-          this.damagePlayer('KOLLISION!');
+          this.damagePlayer('KOLLISION!', false, 22);
         }
       }
     }
@@ -2236,11 +2342,16 @@ export class GameSimulation {
       pr.prevPos = [...pr.pos];
       pr.pos = vAdd(pr.pos, vMul(pr.vel, prDt));
 
-      const prGround = getIslandGroundHeight(pr.pos[0], pr.pos[2]);
-      if (pr.pos[1] <= (prGround !== null ? prGround + 0.3 : 0.1)) {
+      const terrainHit = hitsTerrainSwept(pr.prevPos, pr.pos, 0.35);
+      if (terrainHit) {
+        pr.alive = false;
+        this.spawnLandImpact(terrainHit, false);
+        continue;
+      }
+      if (pr.pos[1] <= 0.1) {
         pr.alive = false;
         const surf = getSurfaceType(pr.pos[0], pr.pos[2]);
-        if (prGround === null && (surf === 'water' || surf === 'lagoon' || surf === 'surf')) {
+        if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
           this.spawnWaterSplash(pr.pos, false, false);
         } else {
           this.spawnLandImpact(pr.pos, false);
@@ -2321,7 +2432,7 @@ export class GameSimulation {
             this.showMsg('AUSGEWICHEN!', 0.7);
             this.events.emit('dodge', {});
           } else {
-            this.damagePlayer('TREFFER!');
+            this.damagePlayer('TREFFER!', false, pr.damage || 14);
           }
         }
       }
@@ -2355,10 +2466,15 @@ export class GameSimulation {
         this.addParticle(m.pos, [randRange(-1, 1), randRange(-1, 1), randRange(-1, 1)], 'smoke', m.kind === 'ant' ? 0.4 : 0.65);
       }
 
-      if (m.pos[1] <= 0.2) {
+      const mTerrainHit = hitsTerrainSwept(m.prevPos, m.pos, 0.5);
+      if (mTerrainHit || m.pos[1] <= 0.2) {
+        const hitPos = mTerrainHit || m.pos;
         m.alive = false;
         if (m.kind === 'davy') {
-          this.applyAreaExplosionDamage(m.pos, m.splashRadius || 28, m.damage || 24);
+          this.applyAreaExplosionDamage(hitPos, m.splashRadius || 28, m.damage || 24);
+        } else if (mTerrainHit) {
+          this.spawnLandImpact(hitPos, true);
+          this.spawnExplosionFx(hitPos, m.kind === 'ant' ? 1.1 : 2.0);
         } else {
           const surf = getSurfaceType(m.pos[0], m.pos[2]);
           if (surf === 'water' || surf === 'lagoon' || surf === 'surf') {
@@ -2454,11 +2570,23 @@ export class GameSimulation {
           sam.fwd = vNorm(vLerp(sam.fwd, desired, Math.min(1.0, 2.3 * worldDt)));
         }
 
+        const samPrev = [...sam.pos];
         sam.pos = vAdd(sam.pos, vMul(sam.fwd, sam.speed * worldDt));
         sam.smokeTimer -= worldDt;
         if (sam.smokeTimer <= 0) {
           sam.smokeTimer = 0.04;
           this.addParticle(sam.pos, [0.0, 1.0, 0.0], 'smoke', 0.7);
+        }
+
+        // Ignore terrain right at launch so SAMs clear their own island launcher cleanly
+        if (sam.life < 6.1) {
+          const sHit = hitsTerrainSwept(samPrev, sam.pos, 0.45);
+          if (sHit) {
+            sam.alive = false;
+            this.spawnLandImpact(sHit, true);
+            this.spawnExplosionFx(sHit, 1.2);
+            continue;
+          }
         }
 
         if (!sam.distracted && vLen(vSub(sam.pos, p.pos)) < 3.6) {
@@ -2469,7 +2597,7 @@ export class GameSimulation {
             this.events.emit('dodge', { sam: true });
           } else {
             this.spawnExplosionFx(p.pos, 1.5);
-            this.damagePlayer('SAM-RAKETENTREFFER!');
+            this.damagePlayer('SAM-RAKETENTREFFER!', false, 34);
           }
         }
       }
@@ -2587,30 +2715,45 @@ export class GameSimulation {
     this.boss = null;
   }
 
-  damagePlayer(reason = 'TREFFER!', fatal = false) {
+  damagePlayer(reason = 'TREFFER!', fatal = false, amount = 14) {
     const p = this.plane;
     const st = this.roguelite.stats;
     if (!fatal && (p.invuln > 0 || p.dodgeInvuln > 0)) return;
+    const dmg = Math.max(1, Math.round(amount || 14));
 
     // Energy-Shield absorbs non-fatal damage first until shattered!
     if (!fatal && st.hasEnergyShield && p.shieldHp > 0) {
-      p.shieldHp = Math.max(0, p.shieldHp - 1);
+      const absorbed = Math.min(p.shieldHp, dmg);
+      p.shieldHp = Math.max(0, p.shieldHp - absorbed);
       p.shieldRegenDelay = 3.2;
-      p.invuln = 0.65;
-      this.hitShake = 0.35;
-      this.showMsg(p.shieldHp > 0 ? `SCHILD ABGEFANGEN (${p.shieldHp.toFixed(0)} Ex-HP)` : 'ENERGIESCHILD ZERBROCHEN!', 1.0);
-      this.events.emit('shield_hit', { broken: p.shieldHp <= 0 });
-      return;
+      if (p.shieldHp > 0) {
+        p.invuln = 0.65;
+        this.hitShake = 0.35;
+        this.showMsg(`SCHILD -${absorbed} (${Math.ceil(p.shieldHp)}/${Math.round(p.shieldMaxHp)})`, 1.0);
+        this.events.emit('shield_hit', { broken: false });
+        return;
+      }
+      this.events.emit('shield_hit', { broken: true });
+      const overflow = dmg - absorbed;
+      if (overflow <= 0) {
+        p.invuln = 0.85;
+        this.hitShake = 0.45;
+        this.showMsg('ENERGIESCHILD ZERBROCHEN!', 1.2);
+        return;
+      }
+      this.showMsg('ENERGIESCHILD ZERBROCHEN!', 1.2);
+      amount = overflow;
     }
 
-    const nextHp = fatal ? 0 : p.hp - 1;
+    const finalDmg = fatal ? p.hp : Math.max(1, Math.round(amount));
+    const nextHp = fatal ? 0 : Math.max(0, p.hp - finalDmg);
     // Heavy-Cockpit: survive lethal hits while charges remain!
     if (nextHp <= 0 && st.hasHeavyCockpit && p.heavyCharges > 0) {
       p.heavyCharges -= 1;
-      p.hp = 1;
+      p.hp = Math.min(p.maxHp || 100, 15);
       p.invuln = 2.4;
       this.hitShake = 0.9;
-      this.showMsg(`HEAVY-COCKPIT! TÖDLICHER TREFFER ÜBERLEBT (${p.heavyCharges}× ÜBRIG)`, 1.8);
+      this.showMsg(`HEAVY-COCKPIT! ÜBERLEBT (${p.heavyCharges}× ÜBRIG)`, 1.8);
       this.events.emit('shield_hit', { broken: false, heavySave: true });
       return;
     }
@@ -2619,8 +2762,8 @@ export class GameSimulation {
     p.invuln = PLAYER.INVULN_TIME;
     this.combo = 1;
     this.hitShake = fatal ? 1.0 : 0.6;
-    this.showMsg(reason, fatal ? 2.0 : 1.2);
-    this.events.emit('player_damage', { reason, hp: p.hp });
+    this.showMsg(fatal ? reason : `${reason} -${finalDmg} HP`, fatal ? 2.0 : 1.2);
+    this.events.emit('player_damage', { reason, hp: p.hp, amount: finalDmg });
     if (p.hp <= 0) {
       this.gameOver = true;
       this.events.emit('game_over', { score: this.score, wave: this.wave, kills: this.kills, reason });

@@ -75,7 +75,7 @@ export class LevelUpUI {
             `<span class="lu-stat-pill ${s.color}">${s.color === 'red' ? 'ROT' : 'BLAU'}: ${s.label}</span>`
           )).join('');
         } else {
-          statsHtml = '<span class="lu-stat-pill neutral">SPEZIAL-MODUL (KEINE STAT-UPGRADES)</span>';
+          statsHtml = '<span class="lu-stat-pill neutral">FESTES MODUL (NICHT AUFWERTBAR)</span>';
         }
       } else {
         statsHtml = `<span class="lu-stat-pill ${card.setColor}">+1 ${card.name.toUpperCase()} FÜR DIE WERKSTATT</span>`;

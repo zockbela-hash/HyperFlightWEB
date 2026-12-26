@@ -187,10 +187,17 @@ export class GameRenderer {
     this.camera.up.set(sim.camUp[0], sim.camUp[1], -sim.camUp[2]);
     this.camera.lookAt(this._camTarget);
 
-    // Dynamic FOV boost feel
+    // Dynamic FOV boost + Warp-Booster charge/jump distortion punch
+    let warpFov = 0;
+    if ((p.warpChargeTimer || 0) > 0) {
+      const cw = 1.0 - Math.max(0, p.warpChargeTimer / Math.max(0.05, p.warpChargeMax || 0.5));
+      warpFov = cw * 18.0;
+    } else if ((p.boosterActiveFlash || 0) > 0) {
+      warpFov = Math.min(1, p.boosterActiveFlash) * 20.0;
+    }
     const targetFov = sim.photoMode
       ? CAMERA.BASE_FOV_DEG
-      : CAMERA.BASE_FOV_DEG + Math.max(-4, (p.speed - 48.0) * 0.24);
+      : CAMERA.BASE_FOV_DEG + Math.max(-4, (p.speed - 48.0) * 0.24) + warpFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();
@@ -389,8 +396,8 @@ export class GameRenderer {
     const ty = Math.max(-1, Math.min(1, plane.turnInputY ?? plane.retY ?? 0));
     if (ud.vectoringNozzles && ud.vectoringNozzles.length > 0) {
       for (const noz of ud.vectoringNozzles) {
-        noz.rotation.y = -tx * 0.38;
-        noz.rotation.x = ty * 0.38;
+        noz.rotation.y = tx * 0.38;
+        noz.rotation.x = -ty * 0.38;
       }
     }
     if (ud.pitchSurfaces && ud.pitchSurfaces.length > 0) {
@@ -480,21 +487,47 @@ export class GameRenderer {
   createWormholeMesh() {
     const g = new THREE.Group();
     const core = new THREE.Mesh(
-      new THREE.CircleGeometry(3.2, 12),
-      new THREE.MeshBasicMaterial({ color: 0x05020d, side: THREE.DoubleSide, fog: false }),
+      new THREE.CircleGeometry(2.8, 16),
+      new THREE.MeshBasicMaterial({ color: 0x03000a, side: THREE.DoubleSide, fog: false }),
     );
     g.add(core);
+    const horizon = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 3.6, 18),
+      new THREE.MeshBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.9, side: THREE.DoubleSide, fog: false }),
+    );
+    horizon.position.z = 0.04;
+    g.add(horizon);
     const ring1 = new THREE.Mesh(
-      new THREE.TorusGeometry(3.5, 0.35, 6, 14),
+      new THREE.TorusGeometry(3.45, 0.34, 6, 18),
       new THREE.MeshBasicMaterial({ color: 0xa855f7, fog: false }),
     );
     g.add(ring1);
     const ring2 = new THREE.Mesh(
-      new THREE.TorusGeometry(4.6, 0.18, 5, 14),
-      new THREE.MeshBasicMaterial({ color: 0xe879f9, transparent: true, opacity: 0.72, fog: false }),
+      new THREE.TorusGeometry(4.65, 0.22, 6, 16),
+      new THREE.MeshBasicMaterial({ color: 0xe879f9, transparent: true, opacity: 0.85, fog: false }),
     );
     g.add(ring2);
-    g.userData = { ring1, ring2 };
+    const ring3 = new THREE.Mesh(
+      new THREE.TorusGeometry(5.65, 0.14, 5, 14),
+      new THREE.MeshBasicMaterial({ color: 0x38f2ff, transparent: true, opacity: 0.72, fog: false }),
+    );
+    g.add(ring3);
+
+    const shardGroup = new THREE.Group();
+    const shardGeo = new THREE.OctahedronGeometry(0.45, 0);
+    const shardMatA = new THREE.MeshBasicMaterial({ color: 0xe879f9, fog: false });
+    const shardMatB = new THREE.MeshBasicMaterial({ color: 0x38f2ff, fog: false });
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const r = 4.2 + (i % 3) * 0.85;
+      const s = new THREE.Mesh(shardGeo, i % 2 === 0 ? shardMatA : shardMatB);
+      s.position.set(Math.cos(a) * r, Math.sin(a) * r, (i % 2 === 0 ? 0.35 : -0.35));
+      s.scale.set(0.7, 1.5, 0.7);
+      shardGroup.add(s);
+    }
+    g.add(shardGroup);
+
+    g.userData = { horizon, ring1, ring2, ring3, shardGroup };
     return g;
   }
 
@@ -809,10 +842,31 @@ export class GameRenderer {
       this._tmpVec2.set(wh.pos[0] + wh.fwd[0] * 10, wh.pos[1] + wh.fwd[1] * 10, -(wh.pos[2] + wh.fwd[2] * 10));
       m.lookAt(this._tmpVec2);
       const u = Math.max(0, Math.min(1, wh.timer / Math.max(0.01, wh.maxTimer)));
-      const sc = Math.sin(u * Math.PI) * 1.35 + 0.15;
+      let sc;
+      let spin;
+      if (wh.charging) {
+        // Charging portal opens smoothly from tiny rift -> massive swirling vortex!
+        const open = 1.0 - u;
+        sc = 0.15 + Math.pow(open, 0.65) * 1.48;
+        spin = 6.0 + open * 16.0;
+      } else {
+        sc = Math.sin(u * Math.PI) * 1.65 + 0.12;
+        spin = 12.0;
+      }
       m.scale.setScalar(sc);
-      if (m.userData.ring1) m.userData.ring1.rotation.z = sim.timeElapsed * 8.0;
-      if (m.userData.ring2) m.userData.ring2.rotation.z = -sim.timeElapsed * 5.0;
+      if (m.userData.ring1) m.userData.ring1.rotation.z = sim.timeElapsed * spin;
+      if (m.userData.ring2) {
+        m.userData.ring2.rotation.z = -sim.timeElapsed * (spin * 0.72);
+        m.userData.ring2.rotation.x = Math.sin(sim.timeElapsed * 5.0 + wh.id) * 0.25;
+      }
+      if (m.userData.ring3) {
+        m.userData.ring3.rotation.z = sim.timeElapsed * (spin * 1.25);
+        m.userData.ring3.rotation.y = Math.cos(sim.timeElapsed * 4.5 + wh.id) * 0.35;
+      }
+      if (m.userData.shardGroup) m.userData.shardGroup.rotation.z = -sim.timeElapsed * (spin * 1.1);
+      if (m.userData.horizon) {
+        m.userData.horizon.scale.setScalar(0.92 + Math.sin(sim.timeElapsed * 22.0) * 0.14);
+      }
     }
     for (const [id, m] of this.wormholeMeshes.entries()) {
       if (!activeWh.has(id)) {
@@ -1027,7 +1081,14 @@ export class GameRenderer {
     simToThreeVec3(tgtSim, this._camTarget);
     this.camera.up.set(me.camUp[0], me.camUp[1], -me.camUp[2]);
     this.camera.lookAt(this._camTarget);
-    const targetFov = CAMERA.BASE_FOV_DEG + Math.max(-4, (me.speed - 48.0) * 0.24);
+    let targetFov = CAMERA.BASE_FOV_DEG + Math.max(-4, (me.speed - 48.0) * 0.24);
+    const hasWarpVs = Boolean(me.loadout?.booster === 'warp_booster');
+    if (hasWarpVs && (me.warpChargeTimer || 0) > 0) {
+      const chargeProg = 1.0 - Math.max(0, Math.min(1, me.warpChargeTimer / (me.warpChargeMax || 0.5)));
+      targetFov += chargeProg * 18.0;
+    } else if (hasWarpVs && (me.boosterActiveFlash || 0) > 0) {
+      targetFov += Math.min(1, me.boosterActiveFlash / 0.85) * 26.0;
+    }
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();

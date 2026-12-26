@@ -1,4 +1,4 @@
-// HyperFlightWEB v2.0.2 — Bootstrap wiring Roguelite Single-Player Simulation, Modular 3D Jet,
+// HyperFlightWEB v2.0.3 — Bootstrap wiring Roguelite Single-Player Simulation, Modular 3D Jet,
 // Level-Up Selection & Blueprint Workshop UIs, Integrated VS Multiplayer with Custom Loadouts,
 // Procedural Web Audio Engine, Carrier Launch Intro, Real Pause Screen, Fullscreen,
 // Renderer, InputManager, Cockpit HUD, Settings Modal, Gamepad Navigation, and PWA registration.
@@ -95,6 +95,7 @@ const pauseScreen = document.getElementById('pause-screen');
 const introHud = document.getElementById('carrier-intro-hud');
 const introStatus = document.getElementById('carrier-status-text');
 const timeFreezeFx = document.getElementById('time-freeze-fx');
+const warpFx = document.getElementById('warp-fx');
 
 function enterActiveSinglePlayer() {
   sim.reset();
@@ -102,11 +103,13 @@ function enterActiveSinglePlayer() {
   levelUpUI.close();
   workshopUI.close();
   appState = 'playing';
+  document.body.classList.remove('vs-active');
   input.clearAll();
   input.active = true;
   pauseScreen.classList.add('hidden');
   introHud.classList.add('hidden');
   timeFreezeFx?.classList.add('hidden');
+  warpFx?.classList.add('hidden');
   hud.showScreen('playing', sim);
   renderer.render(sim);
   hud.update(sim, renderer);
@@ -123,6 +126,7 @@ function startFlight() {
   if (input.settings.playCarrierIntro !== false) {
     // Carrier launch intro runs cleanly ONCE game is loaded and player starts a round
     appState = 'intro';
+    document.body.classList.remove('vs-active');
     input.clearAll();
     input.active = false;
     document.getElementById('start-screen')?.classList.add('hidden');
@@ -173,8 +177,10 @@ function startVSMatch() {
   workshopUI.close();
   levelUpUI.close();
   appState = 'vs';
+  document.body.classList.add('vs-active');
   pauseScreen.classList.add('hidden');
   timeFreezeFx?.classList.add('hidden');
+  warpFx?.classList.add('hidden');
   input.clearAll();
   input.active = true;
   hud.showScreen('playing', sim);
@@ -188,6 +194,8 @@ function returnToMenu() {
   introHud.classList.add('hidden');
   pauseScreen.classList.add('hidden');
   timeFreezeFx?.classList.add('hidden');
+  warpFx?.classList.add('hidden');
+  document.body.classList.remove('vs-active');
   if (appState === 'vs' || pausedFrom === 'vs') {
     vsClient.disconnect();
     document.getElementById('vs-hud')?.classList.add('hidden');
@@ -342,6 +350,8 @@ document.getElementById('btn-pause-settings')?.addEventListener('click', openSet
 document.getElementById('btn-pause-lobby')?.addEventListener('click', () => {
   pauseScreen.classList.add('hidden');
   document.getElementById('vs-hud')?.classList.add('hidden');
+  document.body.classList.remove('vs-active');
+  warpFx?.classList.add('hidden');
   input.active = false;
   input.clearAll();
   appState = 'start';

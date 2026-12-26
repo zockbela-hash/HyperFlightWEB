@@ -27,11 +27,14 @@ export class GameHUD {
     this.startScreen = this.$('start-screen');
     this.gameOverScreen = this.$('game-over-screen');
     this.elTimeFreezeFx = this.$('time-freeze-fx');
+    this.elWarpFx = this.$('warp-fx');
 
     this.elScore = this.$('hud-score');
     this.elCombo = this.$('hud-combo');
     this.elHigh = this.$('hud-high');
     this.elHp = this.$('hud-hp');
+    this.elHpFill = this.$('hud-hp-fill');
+    this.elHpText = this.$('hud-hp-text');
     this.elShieldWrap = this.$('hud-shield-wrap');
     this.elShieldFill = this.$('hud-shield-fill');
     this.elMissiles = this.$('hud-missiles');
@@ -87,20 +90,8 @@ export class GameHUD {
     this.elGoKills = this.$('go-kills');
 
     this.bindEvents();
-    this.buildHpPips();
     this.buildMissilePips();
     this.syncModeUI();
-  }
-
-  buildHpPips() {
-    this.elHp.innerHTML = '';
-    this.hpPips = [];
-    for (let i = 0; i < PLAYER.MAX_HP; i++) {
-      const pip = document.createElement('div');
-      pip.className = 'hp-pip full';
-      this.elHp.appendChild(pip);
-      this.hpPips.push(pip);
-    }
   }
 
   buildMissilePips() {
@@ -436,14 +427,16 @@ export class GameHUD {
     this.elCombo.textContent = `x${sim.combo}`;
     this.elHigh.textContent = String(sim.highScore).padStart(6, '0');
 
-    // Dynamic HP pips (caps visual pips cleanly at 12 and uses ratio if Big-Tank gives huge MaxHP)
+    // 100-HP angled bar with numeric readout & status colors
     const maxHp = Math.max(1, p.maxHp || PLAYER.MAX_HP);
-    const visPips = this.hpPips.length;
-    const filledPips = Math.ceil((Math.max(0, p.hp) / maxHp) * visPips);
-    for (let i = 0; i < visPips; i++) {
-      const pip = this.hpPips[i];
-      pip.className = 'hp-pip';
-      if (i < filledPips) pip.classList.add(p.hp <= maxHp * 0.3 ? 'low' : 'full');
+    const curHp = Math.max(0, Math.min(maxHp, p.hp));
+    const hpRatio = curHp / maxHp;
+    if (this.elHpFill) {
+      this.elHpFill.style.width = `${(hpRatio * 100).toFixed(1)}%`;
+      this.elHpFill.className = 'hp-bar-fill ' + (hpRatio > 0.55 ? 'high' : hpRatio > 0.3 ? 'mid' : 'low');
+    }
+    if (this.elHpText) {
+      this.elHpText.textContent = `${Math.ceil(curHp)}/${Math.round(maxHp)}`;
     }
 
     // Energy-Shield mini bar
@@ -454,6 +447,7 @@ export class GameHUD {
         const sr = Math.max(0, Math.min(1, (p.shieldHp || 0) / p.shieldMaxHp));
         this.elShieldFill.style.width = `${(sr * 100).toFixed(0)}%`;
         this.elShieldFill.style.background = sr > 0.55 ? '#38bdf8' : sr > 0.28 ? '#f59e0b' : '#ef4444';
+        this.elShieldWrap.title = `Schild: ${Math.ceil(p.shieldHp || 0)}/${Math.round(p.shieldMaxHp)}`;
       }
     }
 
@@ -519,6 +513,23 @@ export class GameHUD {
     if (this.elTimeFreezeFx) {
       const frozenVis = (p.timeFreezeTimer || 0) > 0 || Boolean(sim.timeFrozenByOther);
       this.elTimeFreezeFx.classList.toggle('hidden', !frozenVis);
+    }
+
+    // Spectacular Warp-Booster vignette / distortion overlay during 0.5s charge & jump flash
+    if (this.elWarpFx) {
+      const hasWarp = Boolean(sim.roguelite?.loadout?.booster === 'warp_booster' || p.loadout?.booster === 'warp_booster');
+      const charging = hasWarp && (p.warpChargeTimer || 0) > 0;
+      const jumping = hasWarp && !charging && (p.boosterActiveFlash || 0) > 0;
+      this.elWarpFx.classList.toggle('hidden', !(charging || jumping));
+      this.elWarpFx.classList.toggle('charging', charging);
+      this.elWarpFx.classList.toggle('jump', jumping);
+      if (charging) {
+        const prog = 1.0 - Math.max(0, Math.min(1, p.warpChargeTimer / (p.warpChargeMax || 0.5)));
+        this.elWarpFx.style.setProperty('--warp-p', prog.toFixed(3));
+      } else if (jumping) {
+        const j = Math.max(0, Math.min(1, (p.boosterActiveFlash || 0) / 0.85));
+        this.elWarpFx.style.setProperty('--warp-p', j.toFixed(3));
+      }
     }
 
     // Status tags

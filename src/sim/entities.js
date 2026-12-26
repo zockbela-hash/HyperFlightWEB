@@ -83,6 +83,7 @@ export function createPlane(id = 1) {
     chaseYaw: 0.0,
     chasePitch: 0.0,
     chaseDir: [0.0, 0.0, 1.0],
+    chaseUp: [0.0, 1.0, 0.0],
     controlStyle: 'classic',
 
     speed: PLAYER.SPEED_CRUISE,
@@ -117,6 +118,9 @@ export function createPlane(id = 1) {
     heavyCharges: 0,
     heavyReloadTimer: 0.0,
     warpCd: 0.0,
+    warpChargeTimer: 0.0,
+    warpChargeMax: 0.5,
+    warpChargeId: null,
     timeFreezeCd: 0.0,
     timeFreezeTimer: 0.0,
     davyCd: 0.0,
@@ -359,13 +363,14 @@ export function createXpOrb(pos, value = 10) {
   };
 }
 
-export function createWormhole(pos, fwd, duration = 1.1) {
+export function createWormhole(pos, fwd, duration = 1.1, charging = false) {
   return {
     id: nextId(),
     pos: [pos[0], pos[1], pos[2]],
     fwd: [fwd[0], fwd[1], fwd[2]],
     timer: duration,
     maxTimer: duration,
+    charging,
   };
 }
 

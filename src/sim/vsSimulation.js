@@ -389,7 +389,9 @@ export class VSSimulation {
         const ex = isl.cx + randRange(-isl.rad * 0.3, isl.rad * 0.3);
         const ez = isl.cz + randRange(-isl.rad * 0.3, isl.rad * 0.3);
         if (getSurfaceType(ex, ez) !== 'water') {
-          this.enemies.push(createEnemy('sam', [ex, 1.2, ez]));
+          const gY = getIslandGroundHeight(ex, ez);
+          const sy = gY !== null ? gY + 0.15 : 1.2;
+          this.enemies.push(createEnemy('sam', [ex, sy, ez]));
         }
       }
     }
@@ -592,15 +594,27 @@ export class VSSimulation {
     if (!victim.alive || (!ignoreInvuln && (p.invuln > 0 || p.dodgeInvuln > 0))) return false;
     const s = victim.rogue.stats;
 
-    let rem = amount;
+    const scaleDmg = (val, m) => {
+      if (ignoreInvuln || val >= 500) return val;
+      if (m === 'KANONE' || m === 'CRIT-KANONE') return Math.round(val * 16);
+      if (m === 'ANT-SCHWARM') return Math.round(val * 11);
+      if (m === 'RAKETE') return Math.round(val * 5.2);
+      if (m === 'DAVY') return Math.round(val * 4.5);
+      if (m === 'BOMBE') return Math.round(val * 6.0);
+      if (m === 'SAM') return 34;
+      if (m === 'RAMM-SPITZE') return Math.round(val * 4.5);
+      if (m === 'RAMM-RÜCKSTOSS') return 18;
+      return Math.round(val * 16);
+    };
+    let rem = Math.max(1, scaleDmg(amount, method));
     // Energy Shield absorbs damage before hull HP
     if (s.hasEnergyShield && (p.shieldHp || 0) > 0 && method !== 'INSEL-KOLLISION') {
       const abs = Math.min(p.shieldHp, rem);
       p.shieldHp -= abs;
       rem -= abs;
       if (rem <= 0.01) {
-        p.invuln = 0.25;
-        this.showPlayerMsg(victim, `SCHILD GETROFFEN! (${p.shieldHp.toFixed(1)})`, 0.75);
+        p.invuln = 0.15;
+        this.showPlayerMsg(victim, `SCHILD GETROFFEN! (${Math.ceil(p.shieldHp)})`, 0.75);
         return true;
       }
     }
@@ -608,7 +622,7 @@ export class VSSimulation {
     // Heavy-Cockpit death save absorbs lethal hits (including terrain crashes!)
     if (p.hp - rem <= 0 && s.hasHeavyCockpit && (p.heavyCharges || 0) > 0) {
       p.heavyCharges -= 1;
-      p.hp = Math.max(1, p.hp);
+      p.hp = Math.max(15, p.hp);
       p.invuln = 1.6;
       this.showPlayerMsg(victim, `HEAVY-COCKPIT RETTUNG! (${p.heavyCharges} ÜBRIG)`, 1.2);
       return true;
@@ -617,7 +631,7 @@ export class VSSimulation {
     p.hp -= rem;
     const isMultiHit = method === 'KANONE' || method === 'CRIT-KANONE' || method === 'ANT-SCHWARM' || method === 'BOMBE';
     p.invuln = isMultiHit ? 0 : 0.35;
-    this.showPlayerMsg(victim, `TREFFER! (-${rem.toFixed(1)})`, 0.85);
+    this.showPlayerMsg(victim, `TREFFER! (-${Math.round(rem)} HP)`, 0.85);
     if (p.hp <= 0) {
       victim.alive = false;
       victim.deaths += 1;
@@ -864,10 +878,10 @@ export class VSSimulation {
     const prevStyle = p.controlStyle;
     p.controlStyle = inp.flightControlStyle === 'chase' ? 'chase' : 'classic';
     if (p.controlStyle === 'chase' && prevStyle !== 'chase') {
-      p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
-      p.chasePitch = Math.asin(clamp(p.fwd[1], -0.92, 0.92));
-      const cp = Math.cos(p.chasePitch);
-      p.chaseDir = [Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp];
+      p.chaseDir = vNorm([...p.fwd]);
+      p.chaseUp = vNorm([...p.up]);
+      p.chaseYaw = Math.atan2(p.chaseDir[0], p.chaseDir[2]);
+      p.chasePitch = Math.asin(clamp(p.chaseDir[1], -1, 1));
     }
     if (p.trick === null) {
       if (p.controlStyle === 'chase') {
@@ -882,8 +896,9 @@ export class VSSimulation {
           const dxScr = p.chaseX * (120.0 * PLAYER.RETICLE_SPAN_X);
           const dyScr = p.chaseY * (120.0 * 0.48 * PLAYER.RETICLE_SPAN_Y);
           p.chaseDir = vNorm(vAdd(pState.camFwd, vAdd(vMul(pState.camRight, dxScr / fovX), vMul(pState.camUp, dyScr / fovY))));
+          p.chaseUp = vNorm([...pState.camUp]);
           p.chaseYaw = Math.atan2(p.chaseDir[0], p.chaseDir[2]);
-          p.chasePitch = Math.asin(clamp(p.chaseDir[1], -0.92, 0.92));
+          p.chasePitch = Math.asin(clamp(p.chaseDir[1], -1, 1));
         } else {
           const inX = inp.useDirectAim
             ? (Math.abs(inp.aimX || 0) > 0.04 ? clamp(inp.aimX, -1, 1) : 0)
@@ -892,10 +907,35 @@ export class VSSimulation {
             ? (Math.abs(inp.aimY || 0) > 0.04 ? clamp(inp.aimY, -1, 1) : 0)
             : ((inp.up ? 1 : 0) - (inp.down ? 1 : 0));
           const inY = (!inp.useDirectAim && inp.kbInvertY) ? -rawY : rawY;
-          p.chaseYaw = (p.chaseYaw || 0) + inX * 2.05 * (inp.reticleSpeedScale || 1.0) * dt;
-          p.chasePitch = clamp((p.chasePitch || 0) + inY * 1.65 * (inp.reticleSpeedScale || 1.0) * dt, -1.18, 1.18);
-          const cp = Math.cos(p.chasePitch);
-          p.chaseDir = vNorm([Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp]);
+
+          let cd = p.chaseDir ? vNorm(p.chaseDir) : vNorm([...p.fwd]);
+          let cu = p.chaseUp ? vNorm(p.chaseUp) : vNorm([...p.up]);
+          let cr = vCross(cu, cd);
+          if (vLen(cr) < 1e-4) cr = vNorm([...p.right]);
+          else cr = vNorm(cr);
+          cu = vNorm(vCross(cd, cr));
+
+          const sc = inp.reticleSpeedScale || 1.0;
+          if (Math.abs(inY) > 1e-4) {
+            const pAng = -inY * 2.15 * sc * dt;
+            cd = vNorm(rotateAxis(cd, cr, pAng));
+            cu = vNorm(rotateAxis(cu, cr, pAng));
+          }
+          if (Math.abs(inX) > 1e-4) {
+            const yAng = inX * 2.15 * sc * dt;
+            cd = vNorm(rotateAxis(cd, cu, yAng));
+            cr = vNorm(rotateAxis(cr, cu, yAng));
+          }
+          cu = vNorm(vCross(cd, cr));
+          if (Math.abs(inY) < 0.08 && Math.abs(cd[1]) < 0.65 && cu[1] > 0.25) {
+            const hr = vNorm(vCross([0, 1, 0], cd));
+            const hu = vCross(cd, hr);
+            cu = vNorm(vLerp(cu, hu, 1.0 - Math.exp(-2.2 * dt)));
+          }
+          p.chaseDir = cd;
+          p.chaseUp = cu;
+          p.chaseYaw = Math.atan2(cd[0], cd[2]);
+          p.chasePitch = Math.asin(clamp(cd[1], -1, 1));
         }
         p.retX = p.chaseX || 0;
         p.retY = p.chaseY || 0;
@@ -936,26 +976,22 @@ export class VSSimulation {
         p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
         p.chasePitch = 0;
         p.chaseDir = [...p.fwd];
+        p.chaseUp = [...p.up];
       }
     }
 
-    // Booster handling (Plasma / Warp / Time — base jet has NO boost!)
+    // Booster handling (Plasma / Warp 0.5s charge-up / Time — base jet has NO boost!)
     const boostPressed = Boolean(inp.boost && !inp.brake);
     const boostEdge = boostPressed && !pState.prevBoostBtn;
     pState.prevBoostBtn = boostPressed;
 
-    if (boostEdge && s.hasWarpBooster && (p.warpCd || 0) <= 0) {
-      p.warpCd = s.warpCd;
-      const entryPos = vAdd(p.pos, vMul(p.fwd, 6.0));
-      const destPos = vAdd(p.pos, vMul(p.fwd, s.warpDist));
-      const destGround = getIslandGroundHeight(destPos[0], destPos[2]);
-      const minDestY = destGround !== null ? Math.max(PLAYER.MIN_ALT + 4, destGround + 12.0) : PLAYER.MIN_ALT + 4;
-      destPos[1] = Math.max(minDestY, Math.min(s.maxAlt, destPos[1]));
-      this.wormholes.push(createWormhole(entryPos, p.fwd, 1.35));
-      this.wormholes.push(createWormhole(destPos, p.fwd, 1.35));
-      p.pos = destPos;
-      p.dodgeInvuln = Math.max(p.dodgeInvuln, 0.85);
-      this.showPlayerMsg(pState, `WARP-SPRUNG! (+${Math.round(s.warpDist)}m)`, 1.0);
+    if (boostEdge && s.hasWarpBooster && (p.warpChargeTimer || 0) <= 0 && (p.warpCd || 0) <= 0) {
+      p.warpChargeMax = 0.5;
+      p.warpChargeTimer = 0.5;
+      const cwh = createWormhole(vAdd(p.pos, vMul(p.fwd, 8.5)), p.fwd, 0.52, true);
+      p.warpChargeId = cwh.id;
+      this.wormholes.push(cwh);
+      this.showPlayerMsg(pState, 'WARP-WURMLOCH ÖFFNET…', 0.55);
     } else if (boostEdge && s.hasTimeBooster && (p.timeFreezeCd || 0) <= 0) {
       p.timeFreezeCd = s.timeCd;
       p.timeFreezeTimer = s.timeDuration;
@@ -963,6 +999,32 @@ export class VSSimulation {
       this.timeFreezeRemaining = s.timeDuration;
       this.showPlayerMsg(pState, `ZEITSTOPP AKTIV! (${s.timeDuration.toFixed(1)}s)`, 1.2);
       this.pushFeed(`${pState.name} AKTIVIERT ZEITSTOPP!`, '#22c55e');
+    }
+
+    if ((p.warpChargeTimer || 0) > 0) {
+      p.warpChargeTimer = Math.max(0, p.warpChargeTimer - dt);
+      const portalPos = vAdd(p.pos, vMul(p.fwd, 8.5));
+      const wh = this.wormholes.find((w) => w.id === p.warpChargeId);
+      if (wh) {
+        wh.pos = portalPos;
+        wh.fwd = [...p.fwd];
+        wh.timer = Math.max(0.02, p.warpChargeTimer);
+      }
+      if (p.warpChargeTimer <= 0) {
+        p.warpChargeId = null;
+        p.warpCd = s.warpCd;
+        const entryPos = vAdd(p.pos, vMul(p.fwd, 6.0));
+        const destPos = vAdd(p.pos, vMul(p.fwd, s.warpDist));
+        const destGround = getIslandGroundHeight(destPos[0], destPos[2]);
+        const minDestY = destGround !== null ? Math.max(PLAYER.MIN_ALT + 4, destGround + 12.0) : PLAYER.MIN_ALT + 4;
+        destPos[1] = Math.max(minDestY, Math.min(s.maxAlt, destPos[1]));
+        this.wormholes.push(createWormhole(entryPos, p.fwd, 1.25, false));
+        this.wormholes.push(createWormhole(destPos, p.fwd, 1.35, false));
+        p.pos = destPos;
+        p.dodgeInvuln = Math.max(p.dodgeInvuln, 0.85);
+        p.boosterActiveFlash = 0.75;
+        this.showPlayerMsg(pState, `WARP-SPRUNG! (+${Math.round(s.warpDist)}m)`, 1.0);
+      }
     }
 
     p.boosting = Boolean(boostPressed && s.hasPlasmaBooster);
@@ -1245,12 +1307,20 @@ export class VSSimulation {
         p.up = rotateAxis(p.up, p.right, -pr * dt);
         p.fwd = rotateAxis(p.fwd, p.up, yr * dt);
         p.right = rotateAxis(p.right, p.up, yr * dt);
-        if (!inp.rollL && !inp.rollR && Math.abs(p.fwd[1]) < 0.88) {
-          const horizR = vNorm(vCross([0, 1, 0], p.fwd));
-          const horizU = vCross(p.fwd, horizR);
-          const turnErrX = vDot(desiredDir, horizR);
-          const bank = clamp(turnErrX * 2.2, -1.15, 1.15);
-          p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-6.0 * dt)));
+        if (!inp.rollL && !inp.rollR) {
+          const loopingOrVertical = Math.abs(p.fwd[1]) > 0.78 || Math.abs(p.turnInputY || 0) > 0.32 || p.up[1] < 0.25;
+          if (!loopingOrVertical) {
+            const horizR = vNorm(vCross([0, 1, 0], p.fwd));
+            const horizU = vCross(p.fwd, horizR);
+            const turnErrX = vDot(desiredDir, horizR);
+            const bank = clamp(turnErrX * 2.2, -1.15, 1.15);
+            p.up = vNorm(vLerp(p.up, vAdd(vMul(horizU, Math.cos(bank)), vMul(horizR, Math.sin(bank))), 1 - Math.exp(-5.5 * dt)));
+          } else if (p.chaseUp) {
+            const projUp = vSub(p.chaseUp, vMul(p.fwd, vDot(p.chaseUp, p.fwd)));
+            if (vLen(projUp) > 0.15) {
+              p.up = vNorm(vLerp(p.up, vNorm(projUp), 1 - Math.exp(-3.0 * dt)));
+            }
+          }
         }
       } else {
         const aimDir = this.getAimDir(pState);
@@ -1274,9 +1344,9 @@ export class VSSimulation {
       } else p.sinkVel *= Math.exp(-6 * dt);
       p.pos = vAdd(p.pos, vSub(vMul(p.fwd, p.speed * dt), [0, p.sinkVel * dt, 0]));
       if (p.controlStyle === 'chase') {
-        const camGoal = p.chaseDir ? vNorm(vLerp(p.fwd, p.chaseDir, 0.72)) : p.fwd;
+        const camGoal = p.chaseDir ? vNorm(vLerp(p.fwd, p.chaseDir, 0.55)) : p.fwd;
         pState.camFwd = vNorm(vLerp(pState.camFwd, camGoal, 1 - Math.exp(-10 * dt)));
-        pState.camUp = vNorm(vLerp(pState.camUp, [0, 1, 0], 1 - Math.exp(-8 * dt)));
+        pState.camUp = vNorm(vLerp(pState.camUp, p.up, 1 - Math.exp(-8 * dt)));
       } else {
         pState.camFwd = vNorm(vLerp(pState.camFwd, p.fwd, 1 - Math.exp(-9 * dt)));
         pState.camUp = vNorm(vLerp(pState.camUp, p.up, 1 - Math.exp(-9 * dt)));
@@ -1346,29 +1416,30 @@ export class VSSimulation {
         p.fwd = vNorm([p.fwd[0], Math.max(0.35, Math.abs(p.fwd[1])), p.fwd[2]]);
         orthonormalize(p);
         if (p.controlStyle === 'chase') {
-          p.chasePitch = Math.max(0.35, Math.asin(clamp(p.fwd[1], -0.92, 0.92)));
+          p.chaseDir = vNorm([...p.fwd]);
+          p.chaseUp = vNorm([...p.up]);
+          p.chasePitch = Math.asin(clamp(p.fwd[1], -1, 1));
           p.chaseYaw = Math.atan2(p.fwd[0], p.fwd[2]);
-          const cp = Math.cos(p.chasePitch);
-          p.chaseDir = vNorm([Math.sin(p.chaseYaw) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw) * cp]);
         }
       }
       return;
     }
 
-    // Soft ocean floor & altitude ceiling (Starship-thruster removes ceiling!)
-    if (p.pos[1] < PLAYER.MIN_ALT) {
+    // Smooth water surface hover (no bounce!) & altitude ceiling (Starship-thruster removes ceiling!)
+    if (p.pos[1] <= PLAYER.MIN_ALT + 0.05) {
       p.pos[1] = PLAYER.MIN_ALT;
       p.sinkVel = 0;
-      if (p.trick !== 'cobra') {
-        p.fwd = vNorm([p.fwd[0], Math.max(0.18, Math.abs(p.fwd[1])), p.fwd[2]]);
+      if (p.trick !== 'cobra' && p.fwd[1] < 0.0) {
+        const hoverBlend = 1 - Math.exp(-10 * dt);
+        p.fwd = vNorm([p.fwd[0], p.fwd[1] * (1 - hoverBlend), p.fwd[2]]);
         p.right = vNorm(vCross([0, 1, 0], p.fwd));
         p.up = vCross(p.fwd, p.right);
-        if (p.controlStyle === 'chase') {
-          p.chasePitch = Math.max(0.18, p.chasePitch || 0);
-          const cp = Math.cos(p.chasePitch);
-          p.chaseDir = vNorm([Math.sin(p.chaseYaw || 0) * cp, Math.sin(p.chasePitch), Math.cos(p.chaseYaw || 0) * cp]);
-          if (p.chaseY < 0) p.chaseY = 0;
-        }
+      }
+      if (p.controlStyle === 'chase' && p.chaseDir && p.chaseDir[1] < 0.0) {
+        const cb = 1 - Math.exp(-10 * dt);
+        p.chaseDir = vNorm([p.chaseDir[0], p.chaseDir[1] * (1 - cb), p.chaseDir[2]]);
+        p.chasePitch = Math.asin(clamp(p.chaseDir[1], -1, 1));
+        if (p.chaseY < 0) p.chaseY = 0;
       }
     } else if (Number.isFinite(s.maxAlt) && p.pos[1] > s.maxAlt) {
       p.pos[1] = s.maxAlt;
@@ -1387,7 +1458,7 @@ export class VSSimulation {
         p.chaseDir = vNorm(vLerp(p.chaseDir, targetDir, turnK));
         pState.camFwd = vNorm(vLerp(pState.camFwd, targetDir, turnK));
         p.chaseYaw = Math.atan2(p.chaseDir[0], p.chaseDir[2]);
-        p.chasePitch = Math.asin(clamp(p.chaseDir[1], -0.92, 0.92));
+        p.chasePitch = Math.asin(clamp(p.chaseDir[1], -1, 1));
       } else {
         let targetDir = toCenter;
         if (vDot(p.fwd, toCenter) < -0.92) {
@@ -1505,11 +1576,18 @@ export class VSSimulation {
         if (!target) continue;
 
         if (e.kind === 'fighter' || e.kind === 'ace') {
-          const tDir = vNorm(vSub(target.plane.pos, e.pos));
+          let tDir = vNorm(vSub(target.plane.pos, e.pos));
+          if (e.pos[1] < 24.0) {
+            const urgency = clamp((24.0 - e.pos[1]) / 12.0, 0, 1);
+            tDir = vNorm([tDir[0], Math.max(tDir[1], 0.22 + urgency * 0.65), tDir[2]]);
+          }
           e.fwd = vNorm(vLerp(e.fwd, tDir, Math.min(1, (e.kind === 'ace' ? 1.5 : 1.0) * worldDt)));
           orthonormalize(e);
           e.pos = vAdd(e.pos, vMul(e.fwd, e.speed * worldDt));
-          if (e.pos[1] < 10) e.pos[1] = 10;
+          if (e.pos[1] < 11.5) {
+            e.pos[1] = 11.5;
+            if (e.fwd[1] < 0) e.fwd = vNorm([e.fwd[0], 0.12, e.fwd[2]]);
+          }
           if (e.shootTimer <= 0 && minDist < 140 && vDot(e.fwd, tDir) >= 0.93) {
             e.shootTimer = 2.6 + Math.random() * 1.2;
             const firePos = vAdd(e.pos, vMul(e.fwd, 2.8));
@@ -1528,6 +1606,17 @@ export class VSSimulation {
       }
     }
 
+    const hitsTerrainSwept = (a, b, pad = 0.35) => {
+      for (const f of [0.2, 0.4, 0.6, 0.8, 1.0]) {
+        const sx = a[0] + (b[0] - a[0]) * f;
+        const sy = a[1] + (b[1] - a[1]) * f;
+        const sz = a[2] + (b[2] - a[2]) * f;
+        const gy = getIslandGroundHeight(sx, sz);
+        if (sy <= (gy !== null ? gy + pad : 0.2)) return [sx, sy, sz];
+      }
+      return null;
+    };
+
     // Projectiles (only activator's projectiles move during Time-Booster!)
     for (const pr of this.projectiles) {
       if (!pr.alive) continue;
@@ -1540,8 +1629,7 @@ export class VSSimulation {
       }
       pr.prevPos = [...pr.pos];
       pr.pos = vAdd(pr.pos, vMul(pr.vel, prDt));
-      const prGround = getIslandGroundHeight(pr.pos[0], pr.pos[2]);
-      if (pr.pos[1] <= (prGround !== null ? prGround + 0.3 : 0.2)) {
+      if (hitsTerrainSwept(pr.prevPos, pr.pos, 0.35)) {
         pr.alive = false;
         continue;
       }
@@ -1606,11 +1694,11 @@ export class VSSimulation {
       }
       m.prevPos = [...m.pos];
       m.pos = vAdd(m.pos, vMul(m.fwd, m.speed * mDt));
-      const mGround = getIslandGroundHeight(m.pos[0], m.pos[2]);
-      if (m.pos[1] <= (mGround !== null ? mGround + 0.4 : 0.2)) {
+      const mHitP = hitsTerrainSwept(m.prevPos, m.pos, 0.45);
+      if (mHitP) {
         m.alive = false;
-        if (m.splashRadius > 0) this.detonateSplash(m.ownerId, m.pos, m.splashRadius, m.damage || 12, 'DAVY');
-        else this.spawnExplosion(m.pos, 1.8);
+        if (m.splashRadius > 0) this.detonateSplash(m.ownerId, mHitP, m.splashRadius, m.damage || 12, 'DAVY');
+        else this.spawnExplosion(mHitP, 1.8);
         continue;
       }
 
@@ -1794,6 +1882,9 @@ export class VSSimulation {
           davyCd: r2(ps.plane.davyCd || 0),
           bombCd: r2(ps.plane.bombCd || 0),
           antCd: r2(ps.plane.antCd || 0),
+          warpChargeTimer: r2(ps.plane.warpChargeTimer || 0),
+          warpChargeMax: ps.plane.warpChargeMax || 0.5,
+          boosterActiveFlash: r2(ps.plane.boosterActiveFlash || 0),
           bomberDoorTimer: r2(ps.plane.bomberDoorTimer || 0),
           rearTurretHasTarget: Boolean(ps.plane.rearTurretHasTarget),
           rearTurretYaw: r3(ps.plane.rearTurretYaw || 0),
@@ -1860,6 +1951,7 @@ export class VSSimulation {
         fwd: rv3(wh.fwd),
         timer: r2(wh.timer),
         maxTimer: r2(wh.maxTimer),
+        charging: Boolean(wh.charging),
       })),
       enemySams: this.enemySams.map((s) => ({
         id: s.id,

@@ -21,6 +21,7 @@
     <canvas id="game-canvas" aria-label="HyperFlightWEB 3D-Spielfeld"></canvas>
 
     <div id="time-freeze-fx" class="time-freeze-fx hidden" aria-hidden="true"></div>
+    <div id="warp-fx" class="warp-fx hidden" aria-hidden="true"></div>
 
     <!-- In-Game Cockpit HUD -->
     <div id="hud" class="hidden">
@@ -37,9 +38,12 @@
                 <span class="hud-label">Best</span>
                 <span class="hud-value amber" id="hud-high">000000</span>
               </div>
-              <div class="hud-stat">
+              <div class="hud-stat hud-hp-stat">
                 <span class="hud-label">Hülle</span>
-                <div class="hp-pips" id="hud-hp"></div>
+                <div class="hp-bar-wrap" id="hud-hp">
+                  <div class="hp-bar-fill" id="hud-hp-fill" style="width:100%"></div>
+                  <span class="hp-bar-text" id="hud-hp-text">100/100</span>
+                </div>
                 <div class="shield-bar-mini hidden" id="hud-shield-wrap"><div class="shield-bar-fill" id="hud-shield-fill"></div></div>
               </div>
               <div class="hud-stat">
@@ -400,7 +404,7 @@
           <div class="annunciators">
             <span class="ann-lamp green">PWR OK</span>
             <span class="ann-lamp cyan">AVIONICS</span>
-            <span class="version-badge">v2.0.2</span>
+            <span class="version-badge">v2.0.3</span>
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <button id="btn-perf-menu" class="cp-key" type="button" style="padding:4px 10px;font-size:10px;"><span class="btn-led amber"></span>PERF: AUS</button>
@@ -421,7 +425,7 @@
                 <div class="mfd-mini-val green">2× ONLINE</div>
               </div>
             </div>
-            <p class="brand-sub">Facettiertes Low-Poly 3D-Luftkampfspiel über endlosem Ozean &amp; prozeduralen Inseln.</p>
+            <p class="brand-sub brand-update-line">LETZTES MAJOR UPDATE // MODULAR JET &amp; ROGUELITE v2.0</p>
 
             <div class="mode-selector">
               <div class="mode-selector-label">FCS // STEUERUNGSMODUS WÄHLEN</div>
@@ -734,7 +738,7 @@
             <span class="ann-lamp amber">PAUSE</span>
             <span class="ann-lamp cyan">HOLD</span>
           </div>
-          <span class="version-badge">v2.0.2</span>
+          <span class="version-badge">v2.0.3</span>
         </div>
         <div class="mfd-bevel-frame">
           <div class="mfd-screen main-mfd" style="text-align:center;">

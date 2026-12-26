@@ -590,14 +590,14 @@ function buildCockpit(version, pal, refs) {
     for (let i = 0; i < 6; i++) {
       const frac = i / 5;
       const z = midZ - 0.44 + frac * 0.88;
-      const curveY = 0.25 + Math.sin(frac * Math.PI) * 0.175;
-      const arcR = 0.245 + Math.sin(frac * Math.PI) * 0.025;
-      const slatGeo = new THREE.CylinderGeometry(arcR, arcR, 0.12, 8, 1, true, -Math.PI * 0.48, Math.PI * 0.96);
-      slatGeo.rotateZ(Math.PI / 2);
-      slatGeo.rotateY(Math.PI / 2);
+      const curveY = 0.235 + Math.sin(frac * Math.PI) * 0.04;
+      const arcR = 0.255 + Math.sin(frac * Math.PI) * 0.032;
+      const slatGeo = new THREE.CylinderGeometry(arcR, arcR, 0.125, 10, 1, true, -Math.PI * 0.5, Math.PI);
+      // rotateX(-PI/2): (x, y, z) -> (x, z, -y) -> axis along Z, symmetric arch from -X over +Y to +X!
+      slatGeo.rotateX(-Math.PI / 2);
       facetize(slatGeo, i % 2 === 0 ? 0x64748b : 0x475569, 0.03, 46 + i);
       const slat = new THREE.Mesh(slatGeo, createFacetMaterial({ roughness: 0.28, metalness: 0.65, side: THREE.DoubleSide }));
-      slat.position.set(0, curveY - 0.14, z);
+      slat.position.set(0, curveY, z);
       addSubtleTriEdges(slat, 0.28, 0x09131e);
       g.add(slat);
     }
@@ -1080,29 +1080,41 @@ function buildBody(version, pal, refs) {
       refs.bomberDoors.push({ pivot: doorPivot, side: s });
     }
 
-    // Crisp faceted tactical Skull Emblem on dorsal spine
+    // Thick deeply-seated faceted armored Skull Crest conforming to the dorsal spine (zero floating edges!)
     const skull = new THREE.Group();
-    skull.position.set(0, 0.41, midZ + 0.04);
+    skull.position.set(0, 0.35, midZ + 0.04);
     const badgeBack = new THREE.Mesh(
-      facetize(new THREE.CylinderGeometry(0.28, 0.29, 0.025, 6), 0x0f172a, 0.02, 110),
+      facetize(new THREE.CylinderGeometry(0.24, 0.30, 0.19, 6), 0x0f172a, 0.025, 110),
       pal.darkMat,
     );
+    badgeBack.position.y = -0.02;
+    addSubtleTriEdges(badgeBack, 0.28, 0x38bdf8);
     skull.add(badgeBack);
+    const badgeRim = new THREE.Mesh(
+      facetize(new THREE.CylinderGeometry(0.25, 0.25, 0.045, 6), 0x334155, 0.02, 110),
+      pal.metalMat,
+    );
+    badgeRim.position.y = 0.06;
+    skull.add(badgeRim);
     const cranium = new THREE.Mesh(
-      facetize(new THREE.CylinderGeometry(0.18, 0.15, 0.045, 7), 0xf8fafc, 0.02, 111),
+      facetize(new THREE.CylinderGeometry(0.165, 0.135, 0.09, 7), 0xf8fafc, 0.02, 111),
       pal.mat,
     );
-    cranium.position.set(0, 0.018, -0.04);
+    cranium.position.set(0, 0.095, -0.035);
     skull.add(cranium);
-    const jaw = new THREE.Mesh(facetize(new THREE.BoxGeometry(0.15, 0.04, 0.13), 0xf1f5f9, 0.02, 112), pal.mat);
-    jaw.position.set(0, 0.015, 0.11);
+    const jaw = new THREE.Mesh(facetize(new THREE.BoxGeometry(0.145, 0.075, 0.13), 0xf1f5f9, 0.02, 112), pal.mat);
+    jaw.position.set(0, 0.088, 0.095);
     skull.add(jaw);
-    for (const ex of [-0.065, 0.065]) {
+    for (const ex of [-0.058, 0.058]) {
       const eye = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), pal.darkMat);
-      eye.scale.set(1.1, 0.6, 1.1);
-      eye.position.set(ex, 0.038, -0.03);
+      eye.scale.set(1.05, 0.72, 1.05);
+      eye.position.set(ex, 0.125, -0.025);
       skull.add(eye);
     }
+    const noseHole = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.045, 4), pal.darkMat);
+    noseHole.rotation.x = Math.PI / 2;
+    noseHole.position.set(0, 0.12, 0.035);
+    skull.add(noseHole);
     g.add(skull);
   } else if (version === 'energy_shield') {
     // High-detail dorsal hexagonal shield projector + 3 capacitor prongs + floating spinning energy core + glowing wing conduits!
@@ -2236,8 +2248,20 @@ export function createModularJetModel(loadout = {}, { teamColor = null } = {}) {
   g.add(buildCockpit(loadout.cockpit || null, pal, refs));
   g.add(buildAirvents(loadout.airvent || null, pal, refs));
   g.add(buildBody(loadout.body || null, pal, refs));
-  g.add(buildThruster(loadout.thruster || null, pal, refs));
-  g.add(buildBooster(loadout.booster || null, refs));
+  const thrusterGroup = buildThruster(loadout.thruster || null, pal, refs);
+  const boosterGroup = buildBooster(loadout.booster || null, refs);
+  g.add(thrusterGroup);
+  // Ensure afterburners (flames, Mach diamonds, booster rings) follow 3D thrust-vectoring nozzle swivels!
+  if (refs.vectoringNozzles.length === 2 && refs.afterburners.length === 2) {
+    for (let i = 0; i < 2; i++) {
+      const ab = refs.afterburners[i];
+      const noz = refs.vectoringNozzles[i];
+      ab.position.set(0, 0, 0.36);
+      noz.add(ab);
+    }
+  } else {
+    g.add(boosterGroup);
+  }
   g.add(buildPitchRudder(loadout.pitchRudder || null, pal, refs));
   g.add(buildYawRudder(loadout.yawRudder || null, pal, refs));
   g.add(buildWeapons(loadout.weapons || null, pal, refs));

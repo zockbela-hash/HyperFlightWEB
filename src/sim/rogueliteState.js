@@ -206,6 +206,12 @@ export class RogueliteState {
     this.skippedLevels += Math.max(1, this.pendingPicks);
     this.pendingPicks = 0;
     this.thresholdIndex += 1;
+    // Always advance strictly past banked XP (e.g. after boss drops or dynamic-airvent cost reduction)
+    // so a single tiny XP orb cannot immediately re-open the level-up screen!
+    while (this.getNextThresholdXp() <= this.xp) {
+      this.skippedLevels += 1;
+      this.thresholdIndex += 1;
+    }
     this.levelUpOpen = false;
     this.currentChoices = [];
     this._batchXpSpent = false;
