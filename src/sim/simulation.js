@@ -2545,7 +2545,9 @@ export class GameSimulation {
           const segA = vSub(b.pos, vMul(b.fwd, b.halfLen));
           const segB = vAdd(b.pos, vMul(b.fwd, b.halfLen));
           const hitR = b.kind === 'zeppelin' ? b.radius + 1.5 : b.halfW + 3.0;
-          if (distPointToSegment(pr.pos, segA, segB) < hitR) {
+          const wsCheck = b.weakspot ? this.getWeakspotWorldPos(b) : null;
+          const hitWs = Boolean(wsCheck && distPointToSegment(wsCheck, pr.prevPos, pr.pos) < (b.weakspot.radius || 3.5) + 1.5);
+          if (distPointToSegment(pr.pos, segA, segB) < hitR || hitWs) {
             pr.alive = false;
             const { dmg, crit } = this.computeWeakspotDamage(b, pr.pos, baseDmg, pr.prevPos);
             b.hp -= dmg;

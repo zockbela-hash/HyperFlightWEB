@@ -801,7 +801,7 @@ export function createZeppelinBossModel() {
     metalness: 0.76,
   });
 
-  // 9 axial structural bays from bow (bay 0, z = -22) to stern (bay 8, z = +22)
+  // 9 axial structural bays from bow (bay 0) to stern (bay 8)
   const BAY_COUNT = 9;
   const HALF_LEN = 26.0;
   const MAX_R = 9.5;
@@ -810,8 +810,8 @@ export function createZeppelinBossModel() {
     zStations.push(-23.5 + (i / BAY_COUNT) * 47.0);
   }
   const radiusAt = (z) => {
-    const u = Math.max(-0.98, Math.min(0.98, z / HALF_LEN));
-    return Math.max(1.5, MAX_R * Math.sqrt(Math.max(0.04, 1.0 - u * u)));
+    const u = Math.max(-0.985, Math.min(0.985, z / HALF_LEN));
+    return Math.max(1.4, MAX_R * Math.sqrt(Math.max(0.03, 1.0 - u * u)));
   };
 
   const bays = [];
@@ -841,7 +841,8 @@ export function createZeppelinBossModel() {
     const rnd2 = s2 - Math.floor(s2);
     const rnd3 = s3 - Math.floor(s3);
 
-    // Outer fabric skin section (burns off independently from stern -> bow)
+    // Outer fabric skin section — OPAQUE & FrontSide when intact (prevents WebGL depth-sorting glitches!)
+    // Switches to transparent/DoubleSide dynamically in renderer.js only while burning/fading.
     const hullPart = new THREE.Group();
     hullPart.position.set(0, 0, zm);
     const baySkinMat = new THREE.MeshStandardMaterial({
@@ -849,47 +850,94 @@ export function createZeppelinBossModel() {
       flatShading: true,
       roughness: 0.55,
       metalness: 0.14,
-      transparent: true,
+      transparent: false,
       opacity: 1.0,
-      side: THREE.DoubleSide,
+      depthWrite: true,
+      side: THREE.FrontSide,
     });
     if (!repSkinMat) repSkinMat = baySkinMat;
 
-    const segGeo = new THREE.CylinderGeometry(r0, r1, dz + 0.35, 12, 1, false);
-    segGeo.rotateX(Math.PI / 2);
+    // NOTE: After rotateX(+PI/2), CylinderGeometry radiusTop (+Y) maps to +Z (r1) and radiusBottom (-Y) maps to -Z (r0)!
+    const rawSegGeo = new THREE.CylinderGeometry(r1, r0, dz + 0.04, 14, 1, true);
+    rawSegGeo.rotateX(Math.PI / 2);
     const skinColor = isRed ? 0xdc2626 : isStripe ? 0x94a3b8 : 0xd8dee9;
-    facetize(segGeo, skinColor, 0.05, 10 + i * 7);
+    const segGeo = facetize(rawSegGeo, skinColor, 0.045, 10 + i * 7);
     const segMesh = new THREE.Mesh(segGeo, baySkinMat);
-    addSubtleTriEdges(segMesh, 0.16, 0x1e293b);
+    addSubtleTriEdges(segMesh, 0.14, 0x1e293b);
     hullPart.add(segMesh);
     hitMeshes.push(segMesh);
 
-    // Rib seam ring on outer hull
-    const bandGeo = new THREE.CylinderGeometry(rm + 0.14, rm + 0.14, isRed ? 1.8 : 0.65, 12);
-    bandGeo.rotateX(Math.PI / 2);
-    facetize(bandGeo, isRed ? 0xb91c1c : 0x64748b, 0.04, 50 + i);
+    // Tapered open-ended rib seam band hugging the outer hull curvature cleanly (no internal disc caps!)
+    const bandHalf = isRed ? 0.9 : 0.34;
+    const br0 = radiusAt(zm - bandHalf) + 0.12;
+    const br1 = radiusAt(zm + bandHalf) + 0.12;
+    const rawBandGeo = new THREE.CylinderGeometry(br1, br0, bandHalf * 2, 14, 1, true);
+    rawBandGeo.rotateX(Math.PI / 2);
+    const bandGeo = facetize(rawBandGeo, isRed ? 0xb91c1c : 0x64748b, 0.035, 50 + i);
     const band = new THREE.Mesh(bandGeo, baySkinMat);
     hullPart.add(band);
 
-    // Tail fins attached to stern bay (bay 8) so they slump with the burning tail
+    // Rounded bow cap + mooring spire attached flush to bay 0 (-dz/2 = z0)
+    if (isBow) {
+      const capLen = 3.2;
+      const rawCapGeo = new THREE.CylinderGeometry(r0, 0.55, capLen, 14, 2, false);
+      rawCapGeo.rotateX(Math.PI / 2);
+      // Slight rounded dome profile along cap vertices
+      const cp = rawCapGeo.attributes.position;
+      for (let vi = 0; vi < cp.count; vi++) {
+        const vz = cp.getZ(vi);
+        const t = (vz + capLen * 0.5) / capLen; // 0 = tip (-z), 1 = seam (+z)
+        const scaleR = t < 0.01 ? 1.0 : (Math.sqrt(Math.max(0.02, 1 - (1 - t) * (1 - t))) * r0) / Math.max(0.05, Math.hypot(cp.getX(vi), cp.getY(vi)));
+        if (t > 0.01 && t < 0.99) {
+          cp.setX(vi, cp.getX(vi) * scaleR);
+          cp.setY(vi, cp.getY(vi) * scaleR);
+        }
+      }
+      rawCapGeo.computeVertexNormals();
+      const capGeo = facetize(rawCapGeo, 0xcbd5e1, 0.04, 21);
+      const bowCap = new THREE.Mesh(capGeo, baySkinMat);
+      bowCap.position.z = -dz * 0.5 - capLen * 0.5 + 0.02;
+      addSubtleTriEdges(bowCap, 0.14, 0x1e293b);
+      hullPart.add(bowCap);
+
+      const spire = new THREE.Mesh(facetize(new THREE.ConeGeometry(0.95, 2.8, 6), 0xfbbf24, 0.05, 22), mat);
+      spire.rotation.x = -Math.PI / 2;
+      spire.position.z = -dz * 0.5 - capLen - 1.1;
+      hullPart.add(spire);
+    }
+
+    // Tapered tail cone + cruciform red tail fins attached flush to stern bay (bay 8)
     let tailFins = null;
     if (isTail) {
+      const tCapLen = 3.6;
+      const rawTCapGeo = new THREE.CylinderGeometry(0.45, r1, tCapLen, 14, 2, false);
+      rawTCapGeo.rotateX(Math.PI / 2);
+      const tp = rawTCapGeo.attributes.position;
+      for (let vi = 0; vi < tp.count; vi++) {
+        const vz = tp.getZ(vi);
+        const t = (tCapLen * 0.5 - vz) / tCapLen; // 0 = rear tip (+z), 1 = seam (-z)
+        if (t > 0.01 && t < 0.99) {
+          const targetR = Math.sqrt(Math.max(0.02, 1 - (1 - t) * (1 - t))) * r1;
+          const curR = Math.max(0.05, Math.hypot(tp.getX(vi), tp.getY(vi)));
+          tp.setX(vi, tp.getX(vi) * (targetR / curR));
+          tp.setY(vi, tp.getY(vi) * (targetR / curR));
+        }
+      }
+      rawTCapGeo.computeVertexNormals();
+      const tCapGeo = facetize(rawTCapGeo, 0xcbd5e1, 0.04, 33);
+      const sternCap = new THREE.Mesh(tCapGeo, baySkinMat);
+      sternCap.position.z = dz * 0.5 + tCapLen * 0.5 - 0.02;
+      addSubtleTriEdges(sternCap, 0.14, 0x1e293b);
+      hullPart.add(sternCap);
+
       tailFins = new THREE.Group();
-      tailFins.position.set(0, 0, -1.5);
-      const finH = new THREE.Mesh(facetize(new THREE.BoxGeometry(22.0, 0.9, 10.2), 0xb91c1c, 0.05, 31), baySkinMat);
-      const finV = new THREE.Mesh(facetize(new THREE.BoxGeometry(0.9, 22.0, 10.2), 0xb91c1c, 0.05, 32), baySkinMat);
+      tailFins.position.set(0, 0, -1.6);
+      const finH = new THREE.Mesh(facetize(new THREE.BoxGeometry(22.0, 0.85, 9.6), 0xb91c1c, 0.05, 31), baySkinMat);
+      const finV = new THREE.Mesh(facetize(new THREE.BoxGeometry(0.85, 22.0, 9.6), 0xb91c1c, 0.05, 32), baySkinMat);
       addSubtleTriEdges(finH, 0.18, 0xffffff);
       addSubtleTriEdges(finV, 0.18, 0xffffff);
       tailFins.add(finH, finV);
       hullPart.add(tailFins);
-    }
-
-    // Metallic nose cone & mooring spire attached to bow bay (bay 0)
-    if (isBow) {
-      const spire = new THREE.Mesh(facetize(new THREE.ConeGeometry(r0 * 0.62, 5.2, 6), 0xfbbf24, 0.05, 22), mat);
-      spire.rotation.x = -Math.PI / 2;
-      spire.position.z = -dz * 0.5 - 1.8;
-      hullPart.add(spire);
     }
     hullGroup.add(hullPart);
 

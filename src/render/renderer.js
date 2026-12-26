@@ -713,6 +713,13 @@ export class GameRenderer {
           // Outer fabric skin peels & shrinks irregularly as fire consumes it stern-first
           const skinFade = Math.max(0, 1.0 - Math.pow(burnT, 1.15));
           bay.hullPart.visible = skinFade > 0.03;
+          const wantTrans = skinFade < 0.99;
+          if (bay.skinMat.transparent !== wantTrans) {
+            bay.skinMat.transparent = wantTrans;
+            bay.skinMat.depthWrite = !wantTrans;
+            bay.skinMat.side = wantTrans ? THREE.DoubleSide : THREE.FrontSide;
+            bay.skinMat.needsUpdate = true;
+          }
           bay.skinMat.opacity = skinFade;
           bay.hullPart.position.set(localShiftX, -localSag, bay.baseZ + localShiftZ);
           bay.hullPart.rotation.set(tiltX, tiltY, tiltZ);
@@ -794,6 +801,13 @@ export class GameRenderer {
           bay.skelPart.position.set(0, 0, bay.baseZ);
           bay.skelPart.rotation.set(0, 0, 0);
           bay.skelPart.scale.set(1, 1, 1);
+          const wantTrans = isScorched;
+          if (bay.skinMat.transparent !== wantTrans) {
+            bay.skinMat.transparent = wantTrans;
+            bay.skinMat.depthWrite = !wantTrans;
+            bay.skinMat.side = wantTrans ? THREE.DoubleSide : THREE.FrontSide;
+            bay.skinMat.needsUpdate = true;
+          }
           bay.skinMat.opacity = isScorched ? (critDmg && bay.idx >= 6 ? 0.58 : 0.78) : 1.0;
           bay.girderMat.emissiveIntensity = isScorched ? 0.45 : 0.0;
           bay.fireMat.opacity = isScorched ? (0.20 + Math.sin(sim.timeElapsed * 14.0 + bay.idx) * 0.08) : 0.0;
