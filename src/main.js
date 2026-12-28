@@ -62,6 +62,82 @@ document.addEventListener('click', (e) => {
   else sound.uiClick();
 }, true);
 
+// Prevent iPadOS / iOS Safari viewport zoom, double-tap zoom, pinch pan, magnifier & rubber-band scroll
+// (iOS ignores user-scalable=no in meta viewport since iOS 10; multi-touch game controls use PointerEvents).
+{
+  const SCROLLABLE_SEL = '.overlay-screen, .settings-mfd, .vs-mfd, .ws-mfd-scroll, .levelup-panel .main-mfd';
+  const INTERACTIVE_SEL = 'button, a, input, select, textarea, label, [role="button"], .touch-btn, .hud-btn';
+  const TEXT_INPUT_SEL = 'input, textarea';
+
+  for (const evt of ['gesturestart', 'gesturechange', 'gestureend']) {
+    document.addEventListener(evt, (e) => {
+      e.preventDefault();
+    }, { passive: false });
+  }
+
+  document.addEventListener('touchmove', (e) => {
+    // Always block 2+-finger browser pinch-zoom (Photo Mode pinch reads PointerEvents directly)
+    if (e.touches && e.touches.length > 1) {
+      e.preventDefault();
+      return;
+    }
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) {
+      e.preventDefault();
+      return;
+    }
+    if (target.closest('input[type="range"], textarea')) return;
+    const scroller = target.closest(SCROLLABLE_SEL);
+    if (!scroller) {
+      e.preventDefault();
+      return;
+    }
+    // Also prevent rubber-band viewport drag if overlay is visible and cannot actually scroll vertically
+    if (scroller.scrollHeight <= scroller.clientHeight + 1) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  let lastTouchEndAt = 0;
+  document.addEventListener('touchend', (e) => {
+    if (e.touches && e.touches.length > 0) return;
+    const now = performance.now();
+    const target = e.target instanceof Element ? e.target : null;
+    const isInteractive = Boolean(target && target.closest(INTERACTIVE_SEL));
+    if (!isInteractive && now - lastTouchEndAt > 0 && now - lastTouchEndAt < 340) {
+      e.preventDefault();
+    }
+    lastTouchEndAt = now;
+  }, { passive: false });
+
+  document.addEventListener('dblclick', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || !target.closest(TEXT_INPUT_SEL)) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  document.addEventListener('selectstart', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || !target.closest(TEXT_INPUT_SEL)) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  document.addEventListener('contextmenu', (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || !target.closest(TEXT_INPUT_SEL)) {
+      e.preventDefault();
+    }
+  });
+
+  window.addEventListener('scroll', () => {
+    if (window.scrollX !== 0 || window.scrollY !== 0) {
+      window.scrollTo(0, 0);
+    }
+  }, { passive: true });
+}
+
 // Fullscreen toggle (Electron Desktop IPC or standard Browser Fullscreen API)
 async function toggleFullscreen() {
   try {
